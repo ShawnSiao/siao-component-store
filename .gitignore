@@ -9,3 +9,11 @@ __pycache__/
 # Local component-store test roots and downloaded artifacts.
 /component-store-local/
 /test-data/
+
+# Local-only requirements, design drafts, implementation notes, and private material.
+/docs/internal/
+/docs/working/
+/design/internal/
+/.local/
+*.internal.md
+*.private.md

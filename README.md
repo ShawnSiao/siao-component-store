@@ -21,11 +21,12 @@ Siao Component Store 是面向 SiaoCut、SiaoVPlay 及未来本地优先产品�
 ## 开始阅读
 
 1. [协议说明](docs/protocol.md)
-2. [固定组件身份](docs/component-ids.md)
-3. [公共组件清单](catalogs/common.windows-x86_64.json)
-4. [SiaoCut 需求清单](catalogs/siao-cut.catalog.json)
-5. [SiaoVPlay 需求清单](catalogs/siao-vplay.catalog.json)
-6. [demo-consumer](examples/demo-consumer/src/main.rs)
+2. [研发规范](CONTRIBUTING.md)
+3. [固定组件身份](docs/component-ids.md)
+4. [公共组件清单](catalogs/common.windows-x86_64.json)
+5. [SiaoCut 需求清单](catalogs/siao-cut.catalog.json)
+6. [SiaoVPlay 需求清单](catalogs/siao-vplay.catalog.json)
+7. [demo-consumer](examples/demo-consumer/src/main.rs)
 
 ## 本地检查
 
@@ -34,5 +35,6 @@ cargo fmt --all -- --check
 cargo test --workspace --all-targets
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 python tools/validate-catalog-schemas.py
+pwsh -File tools/check-public-boundary.ps1
 git diff --check
 ```

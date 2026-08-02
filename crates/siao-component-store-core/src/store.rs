@@ -171,7 +171,7 @@ impl Store {
                     component_id: component_ref.component_id.clone(),
                     version: component_ref.version.clone(),
                     variant: component_ref.variant.clone(),
-                    artifact_sha256: component_artifact_hash(component),
+                    artifact_sha256: component_artifact_hash(component)?,
                     file_manifest_sha256: component.artifact.file_manifest_sha256.clone(),
                     installation: InstallationKind::External,
                     relative_path: None,
@@ -258,7 +258,7 @@ impl Store {
                     component_id: component.component_id.clone(),
                     version: component.version.clone(),
                     variant: component.variant.clone(),
-                    artifact_sha256: component_artifact_hash(component),
+                    artifact_sha256: component_artifact_hash(component)?,
                     root_path: path,
                     entrypoints,
                 });
@@ -643,13 +643,18 @@ fn resolve_entrypoints(
     Ok(resolved)
 }
 
-fn component_artifact_hash(component: &CatalogComponent) -> String {
+fn component_artifact_hash(component: &CatalogComponent) -> StoreResult<String> {
     component
         .artifact
         .sha256
         .clone()
         .or_else(|| component.artifact.file_manifest_sha256.clone())
-        .expect("validated component must have an artifact hash")
+        .ok_or_else(|| {
+            StoreError::InvalidCatalog(format!(
+                "{} 缺少 artifact.sha256 或 artifact.fileManifestSha256",
+                component.component_key()
+            ))
+        })
 }
 
 fn add_consumer(consumers: &mut Vec<String>, consumer_id: &str) {
