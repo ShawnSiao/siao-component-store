@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://siao.local/schemas/component-store/operation-journal.schema.json",
+  "title": "Siao Component Store operation journal",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "protocolVersion",
+    "operationId",
+    "operationType",
+    "state",
+    "canResume",
+    "canCancel",
+    "createdAtMs",
+    "updatedAtMs"
+  ],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schemaVersion": { "const": 1 },
+    "protocolVersion": { "const": 1 },
+    "operationId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+    },
+    "operationType": { "enum": ["install", "migration"] },
+    "state": {
+      "enum": [
+        "queued",
+        "preparing",
+        "downloading",
+        "paused",
+        "verifying_download",
+        "extracting",
+        "verifying_payload",
+        "committing",
+        "completed",
+        "cancelled",
+        "failed",
+        "recoverable"
+      ]
+    },
+    "component": { "$ref": "#/$defs/componentRef" },
+    "consumerId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+    },
+    "stagingPath": { "type": "string", "minLength": 1 },
+    "sourceRoot": { "type": "string", "minLength": 1 },
+    "targetRoot": { "type": "string", "minLength": 1 },
+    "processedBytes": { "type": "integer", "minimum": 0 },
+    "totalBytes": { "type": "integer", "minimum": 1 },
+    "errorCode": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "errorMessage": { "type": "string", "minLength": 1, "maxLength": 4096 },
+    "canResume": { "type": "boolean" },
+    "canCancel": { "type": "boolean" },
+    "createdAtMs": { "type": "integer", "minimum": 0 },
+    "updatedAtMs": { "type": "integer", "minimum": 0 }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "operationType": { "const": "install" } } },
+      "then": {
+        "required": ["component", "stagingPath"],
+        "not": { "anyOf": [{ "required": ["sourceRoot"] }, { "required": ["targetRoot"] }] }
+      }
+    },
+    {
+      "if": { "properties": { "operationType": { "const": "migration" } } },
+      "then": {
+        "required": ["sourceRoot", "targetRoot"],
+        "not": { "anyOf": [{ "required": ["component"] }, { "required": ["stagingPath"] }] }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "state": { "enum": ["failed", "recoverable"] }
+        }
+      },
+      "then": {
+        "anyOf": [
+          { "required": ["errorCode"] },
+          { "required": ["errorMessage"] }
+        ]
+      }
+    },
+    {
+      "if": { "properties": { "state": { "const": "committing" } } },
+      "then": { "properties": { "canCancel": { "const": false } } }
+    },
+    {
+      "if": {
+        "properties": {
+          "state": { "enum": ["completed", "cancelled", "failed"] }
+        }
+      },
+      "then": {
+        "properties": {
+          "canResume": { "const": false },
+          "canCancel": { "const": false }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "componentRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["componentId", "version", "variant"],
+      "properties": {
+        "componentId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+        },
+        "version": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "variant": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+          }
+        }
+      }
+    }
+  }
+}

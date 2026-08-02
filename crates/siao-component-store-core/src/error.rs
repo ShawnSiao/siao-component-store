@@ -12,6 +12,8 @@ pub enum StoreError {
     InvalidCatalog(String),
     #[error("Store manifest 无效：{0}")]
     InvalidManifest(String),
+    #[error("操作日志无效：{0}")]
+    InvalidOperation(String),
     #[error("组件目录位置配置无效：{0}")]
     InvalidLocation(String),
     #[error("未知组件：{0}")]

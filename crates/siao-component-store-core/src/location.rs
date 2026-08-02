@@ -6,11 +6,12 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    catalog::{PROTOCOL_VERSION, SCHEMA_VERSION},
+    catalog::PROTOCOL_VERSION,
     error::{StoreError, StoreResult},
 };
 
 pub const LOCATION_CONFIG_FILE_NAME: &str = "component-store-location.json";
+pub const LOCATION_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,14 +27,14 @@ impl LocationConfig {
     pub fn new(root_path: impl Into<String>) -> Self {
         Self {
             schema_url: None,
-            schema_version: SCHEMA_VERSION,
+            schema_version: LOCATION_SCHEMA_VERSION,
             protocol_version: PROTOCOL_VERSION,
             root_path: root_path.into(),
         }
     }
 
     pub fn validate(&self) -> StoreResult<()> {
-        if self.schema_version != SCHEMA_VERSION {
+        if self.schema_version != LOCATION_SCHEMA_VERSION {
             return Err(StoreError::InvalidLocation(format!(
                 "不支持的 schemaVersion：{}",
                 self.schema_version

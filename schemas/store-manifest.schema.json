@@ -7,7 +7,7 @@
   "required": ["schemaVersion", "protocolVersion", "entries"],
   "properties": {
     "$schema": { "type": "string" },
-    "schemaVersion": { "const": 1 },
+    "schemaVersion": { "enum": [1, 2] },
     "protocolVersion": { "const": 1 },
     "entries": {
       "type": "array",
@@ -54,6 +54,9 @@
         "variant": { "$ref": "#/$defs/variant" },
         "artifactSha256": { "$ref": "#/$defs/sha256" },
         "fileManifestSha256": { "$ref": "#/$defs/sha256" },
+        "distributionSha256": { "$ref": "#/$defs/sha256" },
+        "installedSizeBytes": { "type": "integer", "minimum": 1 },
+        "packageId": { "$ref": "#/$defs/sha256" },
         "installation": { "enum": ["managed", "external"] },
         "relativePath": { "$ref": "#/$defs/safePath" },
         "externalPath": { "type": "string", "minLength": 1 },

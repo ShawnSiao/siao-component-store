@@ -17,10 +17,12 @@ use crate::{
     hash::{file_manifest_sha256, sha256_file},
     location::{config_path, default_root, read_config},
     manifest::{InstallationKind, ManifestEntry, StoreManifest, VerificationStatus},
+    operation::{OperationJournal, OperationState, validate_operation_id},
 };
 
 const PACKAGES_DIR: &str = "packages";
 const STAGING_DIR: &str = "staging";
+const OPERATIONS_DIR: &str = "operations";
 const LOCKS_DIR: &str = "locks";
 const MANIFEST_FILE: &str = "store-manifest.json";
 const MANIFEST_LOCK_FILE: &str = "store-manifest.lock";
@@ -101,6 +103,7 @@ impl Store {
         fs::create_dir_all(&config.root)?;
         fs::create_dir_all(config.root.join(PACKAGES_DIR))?;
         fs::create_dir_all(config.root.join(STAGING_DIR))?;
+        fs::create_dir_all(config.root.join(OPERATIONS_DIR))?;
         fs::create_dir_all(config.root.join(LOCKS_DIR))?;
         let store = Self {
             root: config.root,
@@ -130,6 +133,45 @@ impl Store {
 
     pub fn manifest_path(&self) -> PathBuf {
         self.root.join(MANIFEST_FILE)
+    }
+
+    pub fn operation_path(&self, operation_id: &str) -> StoreResult<PathBuf> {
+        validate_operation_id(operation_id)?;
+        Ok(self
+            .root
+            .join(OPERATIONS_DIR)
+            .join(format!("{}.json", operation_id)))
+    }
+
+    pub fn write_operation(&self, operation: &OperationJournal) -> StoreResult<()> {
+        let path = self.operation_path(&operation.operation_id)?;
+        operation.write_atomic(path)
+    }
+
+    pub fn read_operation(&self, operation_id: &str) -> StoreResult<OperationJournal> {
+        OperationJournal::read(self.operation_path(operation_id)?)
+    }
+
+    pub fn list_operations(&self) -> StoreResult<Vec<OperationJournal>> {
+        let directory = self.root.join(OPERATIONS_DIR);
+        let mut operations = Vec::new();
+        for entry in fs::read_dir(directory)? {
+            let path = entry?.path();
+            if path.extension().and_then(|value| value.to_str()) != Some("json") {
+                continue;
+            }
+            operations.push(OperationJournal::read(path)?);
+        }
+        operations.sort_by(|left, right| left.operation_id.cmp(&right.operation_id));
+        Ok(operations)
+    }
+
+    pub fn list_recoverable_operations(&self) -> StoreResult<Vec<OperationJournal>> {
+        Ok(self
+            .list_operations()?
+            .into_iter()
+            .filter(|operation| operation.state == OperationState::Recoverable)
+            .collect())
     }
 
     pub fn list_components(&self) -> StoreResult<Vec<ComponentStatus>> {
@@ -173,6 +215,13 @@ impl Store {
                     variant: component_ref.variant.clone(),
                     artifact_sha256: component_artifact_hash(component)?,
                     file_manifest_sha256: component.artifact.file_manifest_sha256.clone(),
+                    distribution_sha256: component
+                        .artifact
+                        .distribution
+                        .as_ref()
+                        .map(|distribution| distribution.download_sha256.clone()),
+                    installed_size_bytes: Some(component.artifact.installed_size()?),
+                    package_id: None,
                     installation: InstallationKind::External,
                     relative_path: None,
                     external_path: Some(external_path.clone()),
@@ -350,6 +399,8 @@ impl Store {
         }
         let manifest: StoreManifest = serde_json::from_slice(&fs::read(path)?)?;
         manifest.validate()?;
+        let mut manifest = manifest;
+        manifest.upgrade_to_current();
         Ok(manifest)
     }
 
@@ -439,7 +490,7 @@ fn assess_component(component: &CatalogComponent, path: &Path) -> StoreResult<As
                 });
             }
             let metadata = fs::metadata(path)?;
-            let expected_size = component.artifact.size_bytes;
+            let expected_size = component.artifact.installed_size()?;
             let expected_hash =
                 component.artifact.sha256.as_deref().ok_or_else(|| {
                     StoreError::InvalidCatalog("文件组件缺少 artifact.sha256".into())

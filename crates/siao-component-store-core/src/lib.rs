@@ -3,9 +3,11 @@ mod error;
 mod hash;
 pub mod location;
 pub mod manifest;
+pub mod operation;
 pub mod store;
 
 pub use error::{StoreError, StoreResult};
+pub use operation::{OPERATION_SCHEMA_VERSION, OperationJournal, OperationState, OperationType};
 pub use store::{
     ComponentState, ComponentStatus, ResolvedComponent, Store, StoreConfig, VerificationReport,
 };
@@ -18,11 +20,14 @@ mod tests {
 
     use crate::{
         catalog::{
-            Artifact, ArtifactKind, CatalogComponent, CatalogDocument, ComponentKind,
-            ComponentRequirement, FileEntry, License, PROTOCOL_VERSION, SCHEMA_VERSION, Source,
+            Artifact, ArtifactKind, CATALOG_SCHEMA_VERSION, CatalogComponent, CatalogDocument,
+            ComponentKind, ComponentRequirement, Distribution, DistributionKind, FileEntry,
+            LEGACY_CATALOG_SCHEMA_VERSION, License, PROTOCOL_VERSION, Source,
         },
         hash::file_manifest_sha256,
         location::{LocationConfig, read_config, write_config},
+        manifest::StoreManifest,
+        operation::{OperationJournal, OperationState},
         store::{ComponentState, Store, StoreConfig},
     };
 
@@ -59,6 +64,8 @@ mod tests {
                 sha256: Some(hash),
                 file_manifest_sha256: None,
                 files: Vec::new(),
+                installed_size_bytes: None,
+                distribution: None,
             },
             licenses: vec![License {
                 spdx: "MIT".into(),
@@ -109,6 +116,8 @@ mod tests {
                 sha256: None,
                 file_manifest_sha256: Some(file_manifest_sha256(&files)),
                 files,
+                installed_size_bytes: None,
+                distribution: None,
             },
             licenses: vec![License {
                 spdx: "MIT".into(),
@@ -129,12 +138,63 @@ mod tests {
     fn fixture_catalog(file: &[u8], first: &[u8], second: &[u8]) -> CatalogDocument {
         CatalogDocument {
             schema_url: None,
-            schema_version: SCHEMA_VERSION,
+            schema_version: LEGACY_CATALOG_SCHEMA_VERSION,
             protocol_version: PROTOCOL_VERSION,
             catalog_id: "fixture.windows-x86_64".into(),
             consumer_id: None,
             base_catalog_id: None,
             components: vec![file_component(file), directory_component(first, second)],
+            requirements: Vec::new(),
+        }
+    }
+
+    fn v2_file_catalog(bytes: &[u8]) -> CatalogDocument {
+        let installed_hash = file_hash(bytes);
+        CatalogDocument {
+            schema_url: None,
+            schema_version: CATALOG_SCHEMA_VERSION,
+            protocol_version: PROTOCOL_VERSION,
+            catalog_id: "fixture.v2".into(),
+            consumer_id: None,
+            base_catalog_id: None,
+            components: vec![CatalogComponent {
+                component_id: "fixture-v2".into(),
+                name: "Schema v2 fixture".into(),
+                description: None,
+                version: "1".into(),
+                kind: ComponentKind::Model,
+                variant: variant(&[("platform", "windows")]),
+                source: Source {
+                    url: "https://example.com/source".into(),
+                    revision: None,
+                    contract: None,
+                },
+                artifact: Artifact {
+                    kind: ArtifactKind::File,
+                    url: None,
+                    size_bytes: 0,
+                    installed_size_bytes: Some(bytes.len() as u64),
+                    sha256: Some(installed_hash),
+                    file_manifest_sha256: None,
+                    files: Vec::new(),
+                    distribution: Some(Distribution {
+                        kind: DistributionKind::File,
+                        url: "https://example.com/fixture.bin".into(),
+                        download_size_bytes: bytes.len() as u64,
+                        download_sha256: file_hash(b"downloaded fixture"),
+                    }),
+                },
+                licenses: vec![License {
+                    spdx: "MIT".into(),
+                    name: None,
+                    notice_file: None,
+                }],
+                capabilities: vec!["fixture".into()],
+                entrypoints: [("file".into(), "fixture.bin".into())]
+                    .into_iter()
+                    .collect(),
+                metadata: serde_json::Map::new(),
+            }],
             requirements: Vec::new(),
         }
     }
@@ -218,7 +278,7 @@ mod tests {
             .insert("escape".into(), "../outside.exe".into());
         let catalog = CatalogDocument {
             schema_url: None,
-            schema_version: SCHEMA_VERSION,
+            schema_version: LEGACY_CATALOG_SCHEMA_VERSION,
             protocol_version: PROTOCOL_VERSION,
             catalog_id: "fixture.windows-x86_64".into(),
             consumer_id: None,
@@ -247,7 +307,7 @@ mod tests {
         let component = file_component(b"file");
         let common = CatalogDocument {
             schema_url: None,
-            schema_version: SCHEMA_VERSION,
+            schema_version: LEGACY_CATALOG_SCHEMA_VERSION,
             protocol_version: PROTOCOL_VERSION,
             catalog_id: "common.windows-x86_64".into(),
             consumer_id: None,
@@ -257,7 +317,7 @@ mod tests {
         };
         let consumer = CatalogDocument {
             schema_url: None,
-            schema_version: SCHEMA_VERSION,
+            schema_version: LEGACY_CATALOG_SCHEMA_VERSION,
             protocol_version: PROTOCOL_VERSION,
             catalog_id: "siao-cut.windows-x86_64".into(),
             consumer_id: Some("siao-cut".into()),
@@ -297,5 +357,67 @@ mod tests {
         }));
         siao_cut.validate_requirements_against(&common).unwrap();
         siao_vplay.validate_requirements_against(&common).unwrap();
+    }
+
+    #[test]
+    fn catalog_v2_separates_installed_payload_from_distribution() {
+        let catalog = v2_file_catalog(b"payload");
+        catalog.validate().unwrap();
+        let artifact = &catalog.components[0].artifact;
+        assert_eq!(artifact.installed_size().unwrap(), 7);
+        assert!(artifact.url.is_none());
+        assert_eq!(
+            artifact.distribution.as_ref().unwrap().download_size_bytes,
+            7
+        );
+
+        let encoded = serde_json::to_vec(&catalog).unwrap();
+        CatalogDocument::from_json(&encoded).unwrap();
+    }
+
+    #[test]
+    fn v1_manifest_is_readable_and_upgrades_to_v2_on_write() {
+        let mut manifest = StoreManifest::empty();
+        manifest.schema_version = 1;
+        manifest.validate().unwrap();
+        manifest.upgrade_to_current();
+        assert_eq!(manifest.schema_version, 2);
+        manifest.validate().unwrap();
+    }
+
+    #[test]
+    fn operation_journal_round_trips_without_touching_stable_manifest() {
+        let temp = tempdir().unwrap();
+        let catalog = fixture_catalog(b"file", b"first", b"second");
+        let store =
+            Store::open(StoreConfig::new(temp.path().join("root"), catalog.clone())).unwrap();
+        let component = catalog.components[0].component_ref();
+        let staging_path = store.root().join("staging").join("install-1");
+        let mut operation = OperationJournal::new_install(
+            "install-1",
+            component,
+            staging_path,
+            Some("fixture-consumer".into()),
+        )
+        .unwrap();
+
+        operation.transition(OperationState::Preparing).unwrap();
+        operation.transition(OperationState::Downloading).unwrap();
+        operation.transition(OperationState::Paused).unwrap();
+        operation.mark_recoverable("download-interrupted", "fixture interruption");
+        store.write_operation(&operation).unwrap();
+
+        let loaded = store.read_operation("install-1").unwrap();
+        assert_eq!(loaded.state, OperationState::Recoverable);
+        assert_eq!(store.list_recoverable_operations().unwrap().len(), 1);
+
+        operation.transition(OperationState::Downloading).unwrap();
+        operation.transition(OperationState::Cancelled).unwrap();
+        store.write_operation(&operation).unwrap();
+        assert!(store.list_recoverable_operations().unwrap().is_empty());
+
+        let manifest: StoreManifest =
+            serde_json::from_slice(&fs::read(store.manifest_path()).unwrap()).unwrap();
+        assert!(manifest.entries.is_empty());
     }
 }

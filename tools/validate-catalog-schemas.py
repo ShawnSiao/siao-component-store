@@ -15,6 +15,39 @@ def read_json(path: Path) -> object:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def v2_catalog_fixture() -> dict[str, object]:
+    return {
+        "schemaVersion": 2,
+        "protocolVersion": 1,
+        "catalogId": "fixture.v2",
+        "components": [
+            {
+                "componentId": "fixture-model",
+                "name": "Schema v2 fixture",
+                "version": "1",
+                "kind": "model",
+                "variant": {"platform": "windows"},
+                "source": {"url": "https://example.com/source"},
+                "artifact": {
+                    "kind": "file",
+                    "installedSizeBytes": 4,
+                    "sha256": "00" * 32,
+                    "distribution": {
+                        "kind": "file",
+                        "url": "https://example.com/fixture.bin",
+                        "downloadSizeBytes": 4,
+                        "downloadSha256": "11" * 32,
+                    },
+                },
+                "licenses": [{"spdx": "MIT"}],
+                "capabilities": ["fixture"],
+                "entrypoints": {"model": "fixture.bin"},
+            }
+        ],
+        "requirements": [],
+    }
+
+
 def validate_instance(
     validator: Draft202012Validator, instance: object, path: Path
 ) -> None:
@@ -48,6 +81,35 @@ def main() -> None:
         location_validator,
         {"schemaVersion": 1, "protocolVersion": 1, "rootPath": r"C:\Siao\component-store"},
         SCHEMA_DIR / "location-config.schema.json",
+    )
+    operation_validator = Draft202012Validator(
+        schemas["operation-journal.schema.json"]
+    )
+    validate_instance(
+        operation_validator,
+        {
+            "schemaVersion": 1,
+            "protocolVersion": 1,
+            "operationId": "fixture-install-1",
+            "operationType": "install",
+            "state": "queued",
+            "component": {
+                "componentId": "fixture-model",
+                "version": "1",
+                "variant": {"platform": "windows"},
+            },
+            "stagingPath": r"C:\Siao\component-store\staging\fixture-install-1",
+            "canResume": True,
+            "canCancel": True,
+            "createdAtMs": 1,
+            "updatedAtMs": 1,
+        },
+        SCHEMA_DIR / "operation-journal.schema.json",
+    )
+    validate_instance(
+        catalog_validator,
+        v2_catalog_fixture(),
+        SCHEMA_DIR / "catalog.schema.json",
     )
     print("schema-fixtures-valid")
 

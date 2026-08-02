@@ -4,11 +4,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     catalog::{
-        ComponentRef, PROTOCOL_VERSION, SCHEMA_VERSION, component_key, validate_consumer_id,
-        validate_identifier, validate_safe_relative_path, validate_sha256, validate_variant,
+        ComponentRef, PROTOCOL_VERSION, component_key, validate_consumer_id, validate_identifier,
+        validate_safe_relative_path, validate_sha256, validate_variant,
     },
     error::{StoreError, StoreResult},
 };
+
+pub const LEGACY_MANIFEST_SCHEMA_VERSION: u32 = 1;
+pub const MANIFEST_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,6 +33,12 @@ pub struct ManifestEntry {
     pub artifact_sha256: String,
     #[serde(default)]
     pub file_manifest_sha256: Option<String>,
+    #[serde(default)]
+    pub distribution_sha256: Option<String>,
+    #[serde(default)]
+    pub installed_size_bytes: Option<u64>,
+    #[serde(default)]
+    pub package_id: Option<String>,
     pub installation: InstallationKind,
     #[serde(default)]
     pub relative_path: Option<String>,
@@ -64,14 +73,17 @@ impl StoreManifest {
     pub fn empty() -> Self {
         Self {
             schema_url: None,
-            schema_version: SCHEMA_VERSION,
+            schema_version: MANIFEST_SCHEMA_VERSION,
             protocol_version: PROTOCOL_VERSION,
             entries: Vec::new(),
         }
     }
 
     pub fn validate(&self) -> StoreResult<()> {
-        if self.schema_version != SCHEMA_VERSION {
+        if !matches!(
+            self.schema_version,
+            LEGACY_MANIFEST_SCHEMA_VERSION | MANIFEST_SCHEMA_VERSION
+        ) {
             return Err(StoreError::InvalidManifest(format!(
                 "不支持的 schemaVersion：{}",
                 self.schema_version
@@ -95,6 +107,19 @@ impl StoreManifest {
             validate_sha256(Some(&entry.artifact_sha256), "entry.artifactSha256")?;
             if let Some(hash) = &entry.file_manifest_sha256 {
                 validate_sha256(Some(hash), "entry.fileManifestSha256")?;
+            }
+            if let Some(hash) = &entry.distribution_sha256 {
+                validate_sha256(Some(hash), "entry.distributionSha256")?;
+            }
+            if let Some(size) = entry.installed_size_bytes {
+                if size == 0 {
+                    return Err(StoreError::InvalidManifest(
+                        "entry.installedSizeBytes 必须大于 0".into(),
+                    ));
+                }
+            }
+            if let Some(package_id) = &entry.package_id {
+                validate_sha256(Some(package_id), "entry.packageId")?;
             }
             match entry.installation {
                 InstallationKind::Managed => {
@@ -140,6 +165,10 @@ impl StoreManifest {
             }
         }
         Ok(())
+    }
+
+    pub fn upgrade_to_current(&mut self) {
+        self.schema_version = MANIFEST_SCHEMA_VERSION;
     }
 
     pub fn find_mut(

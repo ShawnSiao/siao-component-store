@@ -13,7 +13,7 @@
   ],
   "properties": {
     "$schema": { "type": "string" },
-    "schemaVersion": { "const": 1 },
+    "schemaVersion": { "enum": [1, 2] },
     "protocolVersion": { "const": 1 },
     "catalogId": { "$ref": "#/$defs/identifier" },
     "consumerId": { "$ref": "#/$defs/identifier" },
@@ -35,6 +35,26 @@
     {
       "if": { "required": ["consumerId"] },
       "then": { "required": ["baseCatalogId"] }
+    },
+    {
+      "if": { "properties": { "schemaVersion": { "const": 1 } } },
+      "then": {
+        "properties": {
+          "components": {
+            "items": { "$ref": "#/$defs/componentV1" }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "schemaVersion": { "const": 2 } } },
+      "then": {
+        "properties": {
+          "components": {
+            "items": { "$ref": "#/$defs/componentV2" }
+          }
+        }
+      }
     }
   ],
   "$defs": {
@@ -89,34 +109,78 @@
         "sha256": { "$ref": "#/$defs/sha256" }
       }
     },
+    "distribution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "url", "downloadSizeBytes", "downloadSha256"],
+      "properties": {
+        "kind": { "enum": ["file", "archive"] },
+        "url": { "type": "string", "pattern": "^https://[^\\s]+$" },
+        "downloadSizeBytes": { "type": "integer", "minimum": 1 },
+        "downloadSha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
     "artifact": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "sizeBytes"],
+      "required": ["kind"],
       "properties": {
         "kind": { "enum": ["file", "archive", "directory"] },
         "url": { "type": "string", "pattern": "^https://[^\\s]+$" },
         "sizeBytes": { "type": "integer", "minimum": 1 },
+        "installedSizeBytes": { "type": "integer", "minimum": 1 },
         "sha256": { "$ref": "#/$defs/sha256" },
         "fileManifestSha256": { "$ref": "#/$defs/sha256" },
         "files": {
           "type": "array",
           "items": { "$ref": "#/$defs/file" }
-        }
-      },
-      "allOf": [
-        {
-          "if": { "properties": { "kind": { "enum": ["file", "archive"] } } },
-          "then": { "required": ["url", "sha256"] }
         },
+        "distribution": { "$ref": "#/$defs/distribution" }
+      }
+    },
+    "artifactV1": {
+      "allOf": [
+        { "$ref": "#/$defs/artifact" },
         {
-          "if": { "properties": { "kind": { "const": "directory" } } },
-          "then": {
-            "required": ["fileManifestSha256", "files"],
-            "properties": {
-              "files": { "minItems": 1 }
+          "required": ["sizeBytes"],
+          "allOf": [
+            {
+              "if": { "properties": { "kind": { "enum": ["file", "archive"] } } },
+              "then": { "required": ["url", "sha256"] }
+            },
+            {
+              "if": { "properties": { "kind": { "const": "directory" } } },
+              "then": {
+                "required": ["fileManifestSha256", "files"],
+                "properties": {
+                  "files": { "minItems": 1 }
+                }
+              }
             }
-          }
+          ]
+        }
+      ]
+    },
+    "artifactV2": {
+      "allOf": [
+        { "$ref": "#/$defs/artifact" },
+        {
+          "required": ["installedSizeBytes", "distribution"],
+          "allOf": [
+            {
+              "if": { "properties": { "kind": { "enum": ["file", "archive"] } } },
+              "then": { "required": ["sha256"] }
+            },
+            {
+              "if": { "properties": { "kind": { "const": "directory" } } },
+              "then": {
+                "required": ["fileManifestSha256", "files"],
+                "properties": {
+                  "files": { "minItems": 1 }
+                }
+              }
+            }
+          ]
         }
       ]
     },
@@ -162,6 +226,26 @@
         },
         "metadata": { "type": "object" }
       }
+    },
+    "componentV1": {
+      "allOf": [
+        { "$ref": "#/$defs/component" },
+        {
+          "properties": {
+            "artifact": { "$ref": "#/$defs/artifactV1" }
+          }
+        }
+      ]
+    },
+    "componentV2": {
+      "allOf": [
+        { "$ref": "#/$defs/component" },
+        {
+          "properties": {
+            "artifact": { "$ref": "#/$defs/artifactV2" }
+          }
+        }
+      ]
     },
     "requirement": {
       "type": "object",

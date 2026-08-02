@@ -12,7 +12,8 @@ use crate::{
     hash::file_manifest_sha256,
 };
 
-pub const SCHEMA_VERSION: u32 = 1;
+pub const LEGACY_CATALOG_SCHEMA_VERSION: u32 = 1;
+pub const CATALOG_SCHEMA_VERSION: u32 = 2;
 pub const PROTOCOL_VERSION: u32 = 1;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -77,13 +78,27 @@ pub struct Artifact {
     pub kind: ArtifactKind,
     #[serde(default)]
     pub url: Option<String>,
+    #[serde(default)]
     pub size_bytes: u64,
+    #[serde(default)]
+    pub installed_size_bytes: Option<u64>,
     #[serde(default)]
     pub sha256: Option<String>,
     #[serde(default)]
     pub file_manifest_sha256: Option<String>,
     #[serde(default)]
     pub files: Vec<FileEntry>,
+    #[serde(default)]
+    pub distribution: Option<Distribution>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Distribution {
+    pub kind: DistributionKind,
+    pub url: String,
+    pub download_size_bytes: u64,
+    pub download_sha256: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -92,6 +107,13 @@ pub enum ArtifactKind {
     File,
     Archive,
     Directory,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DistributionKind {
+    File,
+    Archive,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -146,7 +168,10 @@ impl CatalogDocument {
     }
 
     pub fn validate(&self) -> StoreResult<()> {
-        if self.schema_version != SCHEMA_VERSION {
+        if !matches!(
+            self.schema_version,
+            LEGACY_CATALOG_SCHEMA_VERSION | CATALOG_SCHEMA_VERSION
+        ) {
             return Err(StoreError::InvalidCatalog(format!(
                 "不支持的 schemaVersion：{}",
                 self.schema_version
@@ -178,7 +203,7 @@ impl CatalogDocument {
 
         let mut component_keys = HashSet::new();
         for component in &self.components {
-            component.validate()?;
+            component.validate(self.schema_version)?;
             if !component_keys.insert(component.component_key()) {
                 return Err(StoreError::InvalidCatalog(format!(
                     "组件身份重复：{}",
@@ -261,7 +286,7 @@ impl CatalogComponent {
         component_key(&self.component_id, &self.version, &self.variant)
     }
 
-    fn validate(&self) -> StoreResult<()> {
+    fn validate(&self, schema_version: u32) -> StoreResult<()> {
         validate_identifier(&self.component_id, "componentId")?;
         if self.name.trim().is_empty() {
             return Err(StoreError::InvalidCatalog(format!(
@@ -277,7 +302,7 @@ impl CatalogComponent {
         }
         validate_variant(&self.variant, "variant")?;
         self.source.validate()?;
-        self.artifact.validate()?;
+        self.artifact.validate(schema_version)?;
         if self.licenses.is_empty() {
             return Err(StoreError::InvalidCatalog(format!(
                 "组件 {} 缺少 licenses",
@@ -345,18 +370,37 @@ impl Source {
 }
 
 impl Artifact {
-    fn validate(&self) -> StoreResult<()> {
-        if self.size_bytes == 0 {
+    pub fn installed_size(&self) -> StoreResult<u64> {
+        let size = self.installed_size_bytes.unwrap_or(self.size_bytes);
+        if size == 0 {
             return Err(StoreError::InvalidCatalog(
-                "artifact.sizeBytes 必须大于 0".into(),
+                "artifact.installedSizeBytes 或 artifact.sizeBytes 必须大于 0".into(),
             ));
+        }
+        Ok(size)
+    }
+
+    fn validate(&self, schema_version: u32) -> StoreResult<()> {
+        let installed_size = self.installed_size()?;
+        if schema_version == CATALOG_SCHEMA_VERSION {
+            if self.installed_size_bytes.is_none() {
+                return Err(StoreError::InvalidCatalog(
+                    "catalog schema v2 缺少 artifact.installedSizeBytes".into(),
+                ));
+            }
+            let distribution = self.distribution.as_ref().ok_or_else(|| {
+                StoreError::InvalidCatalog("catalog schema v2 缺少 artifact.distribution".into())
+            })?;
+            distribution.validate()?;
         }
         match self.kind {
             ArtifactKind::File | ArtifactKind::Archive => {
-                let url = self.url.as_deref().ok_or_else(|| {
-                    StoreError::InvalidCatalog("文件或归档组件缺少 artifact.url".into())
-                })?;
-                validate_https_url(url, "artifact.url")?;
+                if schema_version == LEGACY_CATALOG_SCHEMA_VERSION {
+                    let url = self.url.as_deref().ok_or_else(|| {
+                        StoreError::InvalidCatalog("文件或归档组件缺少 artifact.url".into())
+                    })?;
+                    validate_https_url(url, "artifact.url")?;
+                }
                 validate_sha256(self.sha256.as_deref(), "artifact.sha256")?;
             }
             ArtifactKind::Directory => {
@@ -384,10 +428,10 @@ impl Artifact {
         }
         if self.kind == ArtifactKind::Directory {
             let total_file_size = self.files.iter().map(|file| file.size_bytes).sum::<u64>();
-            if total_file_size != self.size_bytes {
+            if total_file_size != installed_size {
                 return Err(StoreError::InvalidCatalog(format!(
-                    "目录 artifact.sizeBytes 不匹配，期望文件总大小 {}，实际 {}",
-                    total_file_size, self.size_bytes
+                    "目录 artifact.installedSizeBytes 不匹配，期望文件总大小 {}，实际 {}",
+                    total_file_size, installed_size
                 )));
             }
             let expected = file_manifest_sha256(&self.files);
@@ -403,6 +447,18 @@ impl Artifact {
             }
         }
         Ok(())
+    }
+}
+
+impl Distribution {
+    fn validate(&self) -> StoreResult<()> {
+        validate_https_url(&self.url, "distribution.url")?;
+        if self.download_size_bytes == 0 {
+            return Err(StoreError::InvalidCatalog(
+                "distribution.downloadSizeBytes 必须大于 0".into(),
+            ));
+        }
+        validate_sha256(Some(&self.download_sha256), "distribution.downloadSha256")
     }
 }
 
