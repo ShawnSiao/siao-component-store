@@ -16,8 +16,9 @@ use crate::{
     error::{StoreError, StoreResult},
     hash::{file_manifest_sha256, sha256_file},
     install::{self, DownloadProvider, InstallRequest, InstallResult, ProgressEvent},
-    location::{config_path, default_root, read_config},
+    location::{config_path, default_root, read_config, replace_file_atomic},
     manifest::{InstallationKind, ManifestEntry, StoreManifest, VerificationStatus},
+    migration::{MigrationProgressEvent, MigrationRequest, MigrationResult},
     operation::{OperationJournal, OperationState, validate_operation_id},
 };
 
@@ -112,6 +113,26 @@ impl Store {
         };
         store.with_manifest(|_| Ok(()))?;
         store.recover_operations()?;
+        store.recover_migrations()?;
+        Ok(store)
+    }
+
+    pub(crate) fn open_existing(config: StoreConfig) -> StoreResult<Self> {
+        config.catalog.validate()?;
+        if !config.root.is_absolute() {
+            return Err(StoreError::InvalidLocation(format!(
+                "Store 根目录必须是绝对路径：{}",
+                config.root.display()
+            )));
+        }
+        if !config.root.is_dir() {
+            return Err(StoreError::PathNotFound(config.root));
+        }
+        let store = Self {
+            root: config.root,
+            catalog: config.catalog,
+        };
+        store.read_manifest()?;
         Ok(store)
     }
 
@@ -258,6 +279,18 @@ impl Store {
 
     pub fn recover_operations(&self) -> StoreResult<()> {
         install::recover_operations(self)
+    }
+
+    pub fn recover_migrations(&self) -> StoreResult<()> {
+        crate::migration::recover_migrations(self)
+    }
+
+    pub fn migrate_root(
+        &self,
+        request: MigrationRequest,
+        observer: Option<&mut dyn FnMut(MigrationProgressEvent)>,
+    ) -> StoreResult<MigrationResult> {
+        crate::migration::migrate(self, request, observer)
     }
 
     pub fn register_existing(
@@ -506,10 +539,7 @@ impl Store {
         let path = self.manifest_path();
         let partial = path.with_extension("json.part");
         fs::write(&partial, serde_json::to_vec_pretty(manifest)?)?;
-        if path.exists() {
-            fs::remove_file(&path)?;
-        }
-        fs::rename(partial, path)?;
+        replace_file_atomic(&partial, &path)?;
         Ok(())
     }
 }

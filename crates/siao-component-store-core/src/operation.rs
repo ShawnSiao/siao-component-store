@@ -11,6 +11,7 @@ use crate::{
         ComponentRef, PROTOCOL_VERSION, validate_consumer_id, validate_identifier, validate_variant,
     },
     error::{StoreError, StoreResult},
+    location::replace_file_atomic,
 };
 
 pub const OPERATION_SCHEMA_VERSION: u32 = 1;
@@ -118,6 +119,8 @@ pub struct OperationJournal {
     #[serde(default)]
     pub target_root: Option<String>,
     #[serde(default)]
+    pub location_config_path: Option<String>,
+    #[serde(default)]
     pub processed_bytes: Option<u64>,
     #[serde(default)]
     pub total_bytes: Option<u64>,
@@ -150,6 +153,7 @@ impl OperationJournal {
             staging_path: Some(path_string(staging_path.into())),
             source_root: None,
             target_root: None,
+            location_config_path: None,
             processed_bytes: Some(0),
             total_bytes: None,
             error_code: None,
@@ -180,6 +184,7 @@ impl OperationJournal {
             staging_path: None,
             source_root: Some(path_string(source_root.into())),
             target_root: Some(path_string(target_root.into())),
+            location_config_path: None,
             processed_bytes: Some(0),
             total_bytes: None,
             error_code: None,
@@ -232,6 +237,7 @@ impl OperationJournal {
             ("stagingPath", self.staging_path.as_deref()),
             ("sourceRoot", self.source_root.as_deref()),
             ("targetRoot", self.target_root.as_deref()),
+            ("locationConfigPath", self.location_config_path.as_deref()),
         ] {
             if let Some(value) = value {
                 validate_absolute_path(value, name)?;
@@ -252,6 +258,11 @@ impl OperationJournal {
                 if self.source_root.is_some() || self.target_root.is_some() {
                     return Err(StoreError::InvalidOperation(
                         "install 操作不能包含 sourceRoot 或 targetRoot".into(),
+                    ));
+                }
+                if self.location_config_path.is_some() {
+                    return Err(StoreError::InvalidOperation(
+                        "install 操作不能包含 locationConfigPath".into(),
                     ));
                 }
             }
@@ -373,10 +384,7 @@ impl OperationJournal {
         }
         let partial = path.with_extension("json.part");
         fs::write(&partial, serde_json::to_vec_pretty(self)?)?;
-        if path.exists() {
-            fs::remove_file(path)?;
-        }
-        fs::rename(partial, path)?;
+        replace_file_atomic(&partial, path)?;
         Ok(())
     }
 }

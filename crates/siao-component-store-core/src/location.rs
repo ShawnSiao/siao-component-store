@@ -1,5 +1,5 @@
 use std::{
-    env, fs,
+    env, fs, io,
     path::{Path, PathBuf},
 };
 
@@ -105,9 +105,45 @@ pub fn write_config(path: impl AsRef<Path>, config: &LocationConfig) -> StoreRes
     }
     let partial = path.with_extension("json.part");
     fs::write(&partial, serde_json::to_vec_pretty(config)?)?;
-    if path.exists() {
-        fs::remove_file(path)?;
-    }
-    fs::rename(partial, path)?;
+    replace_file_atomic(&partial, path)?;
     Ok(())
+}
+
+pub(crate) fn replace_file_atomic(source: &Path, target: &Path) -> StoreResult<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn MoveFileExW(
+                existing_file_name: *const u16,
+                new_file_name: *const u16,
+                flags: u32,
+            ) -> i32;
+        }
+
+        let source = source
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect::<Vec<_>>();
+        let target = target
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect::<Vec<_>>();
+        let result =
+            unsafe { MoveFileExW(source.as_ptr(), target.as_ptr(), 0x0000_0001 | 0x0000_0008) };
+        if result == 0 {
+            return Err(StoreError::FileSystem(io::Error::last_os_error()));
+        }
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    {
+        fs::rename(source, target)?;
+        Ok(())
+    }
 }

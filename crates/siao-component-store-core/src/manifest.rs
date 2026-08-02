@@ -13,7 +13,7 @@ use crate::{
 pub const LEGACY_MANIFEST_SCHEMA_VERSION: u32 = 1;
 pub const MANIFEST_SCHEMA_VERSION: u32 = 2;
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct StoreManifest {
     #[serde(rename = "$schema", default, skip_serializing_if = "Option::is_none")]
@@ -24,7 +24,7 @@ pub struct StoreManifest {
     pub entries: Vec<ManifestEntry>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ManifestEntry {
     pub component_id: String,

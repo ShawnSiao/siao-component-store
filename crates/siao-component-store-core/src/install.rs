@@ -18,6 +18,7 @@ use crate::{
     },
     error::{StoreError, StoreResult},
     hash::sha256_file,
+    location::replace_file_atomic,
     manifest::{InstallationKind, ManifestEntry, StoreManifest, VerificationStatus},
     operation::{OperationJournal, OperationState, OperationType},
     store::{AssessmentStatus, PACKAGES_DIR, STAGING_DIR, Store, add_consumer, assess_component},
@@ -1062,10 +1063,7 @@ fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> StoreResult<()> {
     }
     let partial = path.with_extension("json.part");
     fs::write(&partial, serde_json::to_vec_pretty(value)?)?;
-    if path.exists() {
-        fs::remove_file(path)?;
-    }
-    fs::rename(partial, path)?;
+    replace_file_atomic(&partial, path)?;
     Ok(())
 }
 

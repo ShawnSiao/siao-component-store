@@ -48,6 +48,7 @@
     "stagingPath": { "type": "string", "minLength": 1 },
     "sourceRoot": { "type": "string", "minLength": 1 },
     "targetRoot": { "type": "string", "minLength": 1 },
+    "locationConfigPath": { "type": "string", "minLength": 1 },
     "processedBytes": { "type": "integer", "minimum": 0 },
     "totalBytes": { "type": "integer", "minimum": 1 },
     "errorCode": { "type": "string", "minLength": 1, "maxLength": 128 },
@@ -62,7 +63,7 @@
       "if": { "properties": { "operationType": { "const": "install" } } },
       "then": {
         "required": ["component", "stagingPath"],
-        "not": { "anyOf": [{ "required": ["sourceRoot"] }, { "required": ["targetRoot"] }] }
+        "not": { "anyOf": [{ "required": ["sourceRoot"] }, { "required": ["targetRoot"] }, { "required": ["locationConfigPath"] }] }
       }
     },
     {

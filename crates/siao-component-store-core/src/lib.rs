@@ -4,6 +4,7 @@ mod hash;
 pub mod install;
 pub mod location;
 pub mod manifest;
+pub mod migration;
 pub mod operation;
 pub mod store;
 
@@ -12,6 +13,7 @@ pub use install::{
     DownloadProvider, DownloadRequest, HttpDownloadProvider, InstallRequest, InstallResult,
     ProgressEvent, SourcePolicy,
 };
+pub use migration::{MigrationProgressEvent, MigrationRequest, MigrationResult};
 pub use operation::{OPERATION_SCHEMA_VERSION, OperationJournal, OperationState, OperationType};
 pub use store::{
     ComponentState, ComponentStatus, ResolvedComponent, Store, StoreConfig, VerificationReport,
@@ -32,13 +34,14 @@ mod tests {
         StoreError, StoreResult,
         catalog::{
             Artifact, ArtifactKind, CATALOG_SCHEMA_VERSION, CatalogComponent, CatalogDocument,
-            ComponentKind, ComponentRequirement, Distribution, DistributionKind, FileEntry,
-            LEGACY_CATALOG_SCHEMA_VERSION, License, PROTOCOL_VERSION, Source,
+            ComponentKind, ComponentRef, ComponentRequirement, Distribution, DistributionKind,
+            FileEntry, LEGACY_CATALOG_SCHEMA_VERSION, License, PROTOCOL_VERSION, Source,
         },
         hash::file_manifest_sha256,
         install::{DownloadProvider, DownloadRequest, InstallRequest, SourcePolicy},
         location::{LocationConfig, read_config, write_config},
         manifest::StoreManifest,
+        migration::MigrationRequest,
         operation::{OperationJournal, OperationState},
         store::{ComponentState, Store, StoreConfig},
     };
@@ -144,6 +147,16 @@ mod tests {
             .into_iter()
             .collect(),
             metadata: serde_json::Map::new(),
+        }
+    }
+
+    fn component_requirement(component: &ComponentRef) -> ComponentRequirement {
+        ComponentRequirement {
+            component_id: component.component_id.clone(),
+            version: component.version.clone(),
+            variant: component.variant.clone(),
+            capabilities: vec!["fixture".into()],
+            optional: false,
         }
     }
 
@@ -755,5 +768,200 @@ mod tests {
             )
             .unwrap();
         assert!(result.payload_path.is_file());
+    }
+
+    #[test]
+    fn migrates_managed_packages_and_preserves_external_paths_and_old_root() {
+        let temp = tempdir().unwrap();
+        let bytes = b"migration payload";
+        let catalog = v2_file_catalog(bytes);
+        let source_root = temp.path().join("source-root");
+        let target_root = temp.path().join("target-root");
+        let location_path = temp.path().join("location.json");
+        let store = Store::open(StoreConfig::new(&source_root, catalog.clone())).unwrap();
+        let component = catalog.components[0].component_ref();
+        store
+            .install_with_provider(
+                InstallRequest::new(component.clone()),
+                &FixtureDownloadProvider::complete(bytes),
+                None,
+            )
+            .unwrap();
+        let external_path = temp.path().join("external.bin");
+        fs::write(&external_path, bytes).unwrap();
+        let external_path_string = external_path.canonicalize().unwrap();
+        store
+            .register_existing(&component, &external_path, Some("external-consumer"))
+            .unwrap();
+
+        let result = store
+            .migrate_root(
+                MigrationRequest::new(&target_root)
+                    .with_location_config_path(&location_path)
+                    .with_operation_id("migration-1"),
+                None,
+            )
+            .unwrap();
+        assert_eq!(result.source_root, source_root);
+        assert_eq!(result.target_root, target_root);
+        assert!(source_root.is_dir());
+        assert!(target_root.is_dir());
+        assert_eq!(
+            read_config(&location_path).unwrap().unwrap().root_path,
+            target_root.to_string_lossy()
+        );
+
+        let migrated = Store::open(StoreConfig::new(&target_root, catalog.clone())).unwrap();
+        let requirement = ComponentRequirement {
+            component_id: component.component_id.clone(),
+            version: component.version.clone(),
+            variant: component.variant.clone(),
+            capabilities: vec!["fixture".into()],
+            optional: false,
+        };
+        let resolved = migrated.resolve(&requirement).unwrap();
+        assert!(resolved.root_path.is_file());
+        let migrated_manifest = migrated.read_manifest().unwrap();
+        assert!(migrated_manifest.entries.iter().any(|entry| {
+            entry.external_path.as_deref() == Some(external_path_string.to_string_lossy().as_ref())
+        }));
+        assert_eq!(
+            store.operation_status("migration-1").unwrap().state,
+            OperationState::Completed
+        );
+        assert!(source_root.join("packages").join("fixture-v2").is_dir());
+    }
+
+    #[test]
+    fn rejects_nested_or_non_empty_migration_targets_without_touching_source() {
+        let temp = tempdir().unwrap();
+        let bytes = b"migration guard";
+        let catalog = v2_file_catalog(bytes);
+        let source_root = temp.path().join("source-root");
+        let store = Store::open(StoreConfig::new(&source_root, catalog)).unwrap();
+        let nested_target = source_root.join("nested-target");
+        let error = store
+            .migrate_root(MigrationRequest::new(&nested_target), None)
+            .unwrap_err();
+        assert!(matches!(error, StoreError::InvalidLocation(_)));
+
+        let non_empty_target = temp.path().join("non-empty-target");
+        fs::create_dir_all(&non_empty_target).unwrap();
+        fs::write(non_empty_target.join("keep.txt"), b"keep").unwrap();
+        let error = store
+            .migrate_root(MigrationRequest::new(&non_empty_target), None)
+            .unwrap_err();
+        assert!(matches!(error, StoreError::InvalidLocation(_)));
+        assert!(source_root.join("store-manifest.json").is_file());
+        assert!(non_empty_target.join("keep.txt").is_file());
+    }
+
+    #[test]
+    fn migration_failure_before_switch_keeps_source_usable_and_marks_recovery() {
+        let temp = tempdir().unwrap();
+        let bytes = b"migration failure";
+        let catalog = v2_file_catalog(bytes);
+        let source_root = temp.path().join("source-root");
+        let target_root = temp.path().join("target-root");
+        let config_parent = temp.path().join("config-parent");
+        fs::write(&config_parent, b"not a directory").unwrap();
+        let config_path = config_parent.join("location.json");
+        let store = Store::open(StoreConfig::new(&source_root, catalog.clone())).unwrap();
+        let component = catalog.components[0].component_ref();
+        store
+            .install_with_provider(
+                InstallRequest::new(component.clone()),
+                &FixtureDownloadProvider::complete(bytes),
+                None,
+            )
+            .unwrap();
+
+        let error = store
+            .migrate_root(
+                MigrationRequest::new(&target_root)
+                    .with_location_config_path(&config_path)
+                    .with_operation_id("migration-failure"),
+                None,
+            )
+            .unwrap_err();
+        assert!(matches!(error, StoreError::FileSystem(_)));
+        assert!(source_root.join("packages").join("fixture-v2").is_dir());
+        assert!(target_root.join("packages").join("fixture-v2").is_dir());
+        assert_eq!(
+            store.operation_status("migration-failure").unwrap().state,
+            OperationState::Recoverable
+        );
+        let source_again = Store::open(StoreConfig::new(&source_root, catalog.clone())).unwrap();
+        assert!(
+            source_again
+                .resolve(&component_requirement(&component))
+                .is_ok()
+        );
+        let target_again = Store::open(StoreConfig::new(&target_root, catalog)).unwrap();
+        assert_eq!(
+            target_again
+                .operation_status("migration-failure")
+                .unwrap()
+                .state,
+            OperationState::Recoverable
+        );
+    }
+
+    #[test]
+    fn migration_recovery_completes_both_journals_after_location_switch() {
+        let temp = tempdir().unwrap();
+        let bytes = b"migration recovery";
+        let catalog = v2_file_catalog(bytes);
+        let source_root = temp.path().join("source-root");
+        let target_root = temp.path().join("target-root");
+        let location_path = temp.path().join("location.json");
+        let store = Store::open(StoreConfig::new(&source_root, catalog.clone())).unwrap();
+        let component = catalog.components[0].component_ref();
+        store
+            .install_with_provider(
+                InstallRequest::new(component.clone()),
+                &FixtureDownloadProvider::complete(bytes),
+                None,
+            )
+            .unwrap();
+        store
+            .migrate_root(
+                MigrationRequest::new(&target_root)
+                    .with_location_config_path(&location_path)
+                    .with_operation_id("migration-complete"),
+                None,
+            )
+            .unwrap();
+
+        let mut interrupted =
+            OperationJournal::new_migration("migration-interrupted", &source_root, &target_root)
+                .unwrap();
+        interrupted.location_config_path = Some(location_path.to_string_lossy().into_owned());
+        interrupted.total_bytes = Some(bytes.len() as u64);
+        interrupted.transition(OperationState::Preparing).unwrap();
+        interrupted.transition(OperationState::Extracting).unwrap();
+        interrupted
+            .transition(OperationState::VerifyingPayload)
+            .unwrap();
+        interrupted.transition(OperationState::Committing).unwrap();
+        store.write_operation(&interrupted).unwrap();
+        let migrated = Store::open(StoreConfig::new(&target_root, catalog.clone())).unwrap();
+        migrated.write_operation(&interrupted).unwrap();
+
+        let reopened_source = Store::open(StoreConfig::new(&source_root, catalog)).unwrap();
+        assert_eq!(
+            reopened_source
+                .operation_status("migration-interrupted")
+                .unwrap()
+                .state,
+            OperationState::Completed
+        );
+        assert_eq!(
+            migrated
+                .operation_status("migration-interrupted")
+                .unwrap()
+                .state,
+            OperationState::Completed
+        );
     }
 }
