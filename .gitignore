@@ -13,6 +13,7 @@ __pycache__/
 # Local-only requirements, design drafts, implementation notes, and private material.
 /docs/internal/
 /docs/working/
+/docs/goal/
 /design/internal/
 /.local/
 *.internal.md

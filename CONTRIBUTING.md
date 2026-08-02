@@ -35,7 +35,7 @@ examples -> siao-component-store-core
 | 验证方式 | 测试、静态检查、样例、手工检查或外部门禁 |
 | 发布分类 | 哪些内容可公开，哪些内容只能本地保存 |
 
-需求、实现设计和任务拆分记录放在本机 docs/internal/ 或 docs/working/，不进入远端仓库。缺少验收条件时，先补齐需求，不以「代码已经运行」替代需求确认。
+需求、实现设计和任务拆分记录放在本机 docs/internal/、docs/working/ 或 docs/goal/，不进入远端仓库。缺少验收条件时，先补齐需求，不以「代码已经运行」替代需求确认。
 
 ## 实施顺序
 
@@ -79,7 +79,7 @@ examples -> siao-component-store-core
 - 私有仓库路径、用户数据、凭据、签名材料、下载缓存和真实大文件；
 - 发布前的评审材料、临时调试输出和仅服务于单次实施的分析记录。
 
-内部文件只能放在 docs/internal/、docs/working/、design/internal/ 或 .local/，或者使用 .internal.md、.private.md 后缀。上述路径已加入 .gitignore，并由 tools/check-public-boundary.ps1 检查。不得使用 git add -f 绕过检查。
+内部文件只能放在 docs/internal/、docs/working/、docs/goal/、design/internal/ 或 .local/，或者使用 .internal.md、.private.md 后缀。上述路径已加入 .gitignore，并由 tools/check-public-boundary.ps1 检查。不得使用 git add -f 绕过检查。
 
 需要公开内部结论时，应先删除产品私密信息和实施细节，重新整理为稳定的协议、接口或用户文档，再单独审查。
 
