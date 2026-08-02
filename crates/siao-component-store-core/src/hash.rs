@@ -11,7 +11,7 @@ use crate::catalog::FileEntry;
 pub(crate) fn sha256_file(path: &Path) -> io::Result<String> {
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
-    let mut buffer = [0_u8; 1024 * 1024];
+    let mut buffer = vec![0_u8; 1024 * 1024];
     loop {
         let count = file.read(&mut buffer)?;
         if count == 0 {
@@ -42,4 +42,26 @@ pub(crate) fn file_manifest_sha256(files: &[FileEntry]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(payload);
     format!("{:x}", hasher.finalize())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use tempfile::tempdir;
+
+    use super::{sha256_bytes, sha256_file};
+
+    #[test]
+    fn hashes_large_files_without_using_the_call_stack_for_the_buffer() {
+        let directory = tempdir().expect("temporary directory should be created");
+        let path = directory.path().join("large.bin");
+        let bytes = vec![0x5a; 2 * 1024 * 1024];
+        fs::write(&path, &bytes).expect("fixture should be written");
+
+        assert_eq!(
+            sha256_file(&path).expect("file should hash"),
+            sha256_bytes(&bytes)
+        );
+    }
 }
