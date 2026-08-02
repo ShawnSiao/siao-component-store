@@ -930,6 +930,12 @@ fn validate_resume_packages(
     packages_root: PathBuf,
     source_manifest: &StoreManifest,
 ) -> StoreResult<()> {
+    let expected_components = source_manifest
+        .entries
+        .iter()
+        .filter(|entry| entry.installation == InstallationKind::Managed)
+        .map(|entry| entry.component_id.clone())
+        .collect::<HashSet<_>>();
     let expected = source_manifest
         .entries
         .iter()
@@ -947,6 +953,13 @@ fn validate_resume_packages(
         if metadata.file_type().is_symlink() || !metadata.is_dir() {
             return Err(StoreError::InvalidLocation(format!(
                 "迁移恢复 packages 包含不支持的项：{}",
+                component_entry.path().display()
+            )));
+        }
+        let component_name = component_entry.file_name().to_string_lossy().into_owned();
+        if !expected_components.contains(&component_name) {
+            return Err(StoreError::InvalidLocation(format!(
+                "迁移恢复目标包含未知 component package 目录：{}",
                 component_entry.path().display()
             )));
         }
