@@ -16,6 +16,7 @@ use crate::{
     error::{StoreError, StoreResult},
     hash::{file_manifest_sha256, sha256_file},
     install::{self, DownloadProvider, InstallRequest, InstallResult, ProgressEvent},
+    lease::{DEFAULT_LEASE_TTL_MS, Lease, RemoveResult},
     location::{config_path, default_root, read_config, replace_file_atomic},
     manifest::{InstallationKind, ManifestEntry, StoreManifest, VerificationStatus},
     migration::{MigrationProgressEvent, MigrationRequest, MigrationResult},
@@ -107,12 +108,14 @@ impl Store {
         fs::create_dir_all(config.root.join(STAGING_DIR))?;
         fs::create_dir_all(config.root.join(OPERATIONS_DIR))?;
         fs::create_dir_all(config.root.join(LOCKS_DIR))?;
+        fs::create_dir_all(config.root.join("leases"))?;
         let store = Self {
             root: config.root,
             catalog: config.catalog,
         };
         store.with_manifest(|_| Ok(()))?;
         store.recover_operations()?;
+        store.reap_expired_leases()?;
         store.recover_migrations()?;
         Ok(store)
     }
@@ -283,6 +286,55 @@ impl Store {
 
     pub fn recover_migrations(&self) -> StoreResult<()> {
         crate::migration::recover_migrations(self)
+    }
+
+    pub fn acquire(&self, consumer_id: &str, component_ref: &ComponentRef) -> StoreResult<Lease> {
+        self.acquire_with_ttl(consumer_id, component_ref, DEFAULT_LEASE_TTL_MS)
+    }
+
+    pub fn acquire_with_ttl(
+        &self,
+        consumer_id: &str,
+        component_ref: &ComponentRef,
+        ttl_ms: u64,
+    ) -> StoreResult<Lease> {
+        crate::lifecycle::acquire(self, consumer_id, component_ref, ttl_ms)
+    }
+
+    pub fn heartbeat(&self, lease_id: &str) -> StoreResult<Lease> {
+        crate::lifecycle::heartbeat(self, lease_id)
+    }
+
+    pub fn release(&self, lease_id: &str) -> StoreResult<()> {
+        crate::lifecycle::release(self, lease_id)
+    }
+
+    pub fn release_consumer(
+        &self,
+        consumer_id: &str,
+        component_ref: &ComponentRef,
+    ) -> StoreResult<usize> {
+        crate::lifecycle::release_consumer(self, consumer_id, component_ref)
+    }
+
+    pub fn list_leases(&self) -> StoreResult<Vec<Lease>> {
+        crate::lifecycle::list_leases(self)
+    }
+
+    pub fn reap_expired_leases(&self) -> StoreResult<Vec<String>> {
+        crate::lifecycle::reap_expired_leases(self)
+    }
+
+    pub fn remove_if_unused(&self, component_ref: &ComponentRef) -> StoreResult<RemoveResult> {
+        crate::lifecycle::remove_if_unused(self, component_ref)
+    }
+
+    pub fn unregister_external(
+        &self,
+        component_ref: &ComponentRef,
+        path: impl AsRef<Path>,
+    ) -> StoreResult<bool> {
+        crate::lifecycle::unregister_external(self, component_ref, path)
     }
 
     pub fn migrate_root(

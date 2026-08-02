@@ -2,6 +2,8 @@ pub mod catalog;
 mod error;
 mod hash;
 pub mod install;
+pub mod lease;
+mod lifecycle;
 pub mod location;
 pub mod manifest;
 pub mod migration;
@@ -13,6 +15,7 @@ pub use install::{
     DownloadProvider, DownloadRequest, HttpDownloadProvider, InstallRequest, InstallResult,
     ProgressEvent, SourcePolicy,
 };
+pub use lease::{DEFAULT_LEASE_TTL_MS, Lease, RemoveResult};
 pub use migration::{MigrationProgressEvent, MigrationRequest, MigrationResult};
 pub use operation::{OPERATION_SCHEMA_VERSION, OperationJournal, OperationState, OperationType};
 pub use store::{
@@ -26,6 +29,8 @@ mod tests {
         fs,
         io::{Cursor, Write},
         path::Path,
+        sync::Arc,
+        time::Duration,
     };
 
     use tempfile::tempdir;
@@ -962,6 +967,154 @@ mod tests {
                 .unwrap()
                 .state,
             OperationState::Completed
+        );
+    }
+
+    #[test]
+    fn managed_references_and_leases_guard_removal_until_both_are_released() {
+        let temp = tempdir().unwrap();
+        let bytes = b"lifecycle managed";
+        let catalog = v2_file_catalog(bytes);
+        let source_root = temp.path().join("source-root");
+        let store = Store::open(StoreConfig::new(&source_root, catalog.clone())).unwrap();
+        let component = catalog.components[0].component_ref();
+        let install = store
+            .install_with_provider(
+                InstallRequest::new(component.clone()),
+                &FixtureDownloadProvider::complete(bytes),
+                None,
+            )
+            .unwrap();
+
+        let first_lease = store.acquire("consumer-a", &component).unwrap();
+        let heartbeat = store.heartbeat(&first_lease.lease_id).unwrap();
+        assert_eq!(heartbeat.lease_id, first_lease.lease_id);
+        let second_lease = store.acquire("consumer-a", &component).unwrap();
+        assert_ne!(first_lease.lease_id, second_lease.lease_id);
+        assert_eq!(store.list_leases().unwrap().len(), 2);
+        assert!(matches!(
+            store.remove_if_unused(&component),
+            Err(StoreError::ComponentInUse(_))
+        ));
+
+        assert_eq!(store.release_consumer("consumer-a", &component).unwrap(), 1);
+        assert!(matches!(
+            store.remove_if_unused(&component),
+            Err(StoreError::ComponentInUse(_))
+        ));
+        store.release(&first_lease.lease_id).unwrap();
+        store.release(&second_lease.lease_id).unwrap();
+        assert!(store.list_leases().unwrap().is_empty());
+        let removed = store.remove_if_unused(&component).unwrap();
+        assert_eq!(removed.removed_managed_packages.len(), 1);
+        assert!(
+            !source_root
+                .join("packages")
+                .join(&component.component_id)
+                .join(install.identity_hash)
+                .exists()
+        );
+    }
+
+    #[test]
+    fn expired_lease_is_reaped_and_external_unregister_does_not_delete_file() {
+        let temp = tempdir().unwrap();
+        let bytes = b"lifecycle external";
+        let catalog = v2_file_catalog(bytes);
+        let source_root = temp.path().join("source-root");
+        let store = Store::open(StoreConfig::new(&source_root, catalog.clone())).unwrap();
+        let component = catalog.components[0].component_ref();
+        let external_path = temp.path().join("external.bin");
+        fs::write(&external_path, bytes).unwrap();
+        store
+            .register_existing(&component, &external_path, None)
+            .unwrap();
+
+        let lease = store
+            .acquire_with_ttl("external-consumer", &component, 1)
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(10));
+        assert!(store.list_leases().unwrap().is_empty());
+        assert_eq!(
+            store
+                .release_consumer("external-consumer", &component)
+                .unwrap(),
+            1
+        );
+        assert!(
+            store
+                .unregister_external(&component, &external_path)
+                .unwrap()
+        );
+        assert!(external_path.is_file());
+        assert!(store.list_leases().unwrap().is_empty());
+        assert!(store.release(&lease.lease_id).is_ok());
+    }
+
+    #[test]
+    fn concurrent_acquire_creates_distinct_leases_and_one_persistent_reference() {
+        let temp = tempdir().unwrap();
+        let bytes = b"lifecycle concurrent";
+        let catalog = v2_file_catalog(bytes);
+        let source_root = temp.path().join("source-root");
+        let store = Store::open(StoreConfig::new(&source_root, catalog.clone())).unwrap();
+        let component = catalog.components[0].component_ref();
+        store
+            .install_with_provider(
+                InstallRequest::new(component.clone()),
+                &FixtureDownloadProvider::complete(bytes),
+                None,
+            )
+            .unwrap();
+        let store = Arc::new(store);
+        let first_store = Arc::clone(&store);
+        let first_component = component.clone();
+        let first = std::thread::spawn(move || {
+            first_store.acquire("concurrent-consumer", &first_component)
+        });
+        let second_store = Arc::clone(&store);
+        let second_component = component.clone();
+        let second = std::thread::spawn(move || {
+            second_store.acquire("concurrent-consumer", &second_component)
+        });
+        let first = first.join().unwrap().unwrap();
+        let second = second.join().unwrap().unwrap();
+        assert_ne!(first.lease_id, second.lease_id);
+        assert_eq!(store.list_leases().unwrap().len(), 2);
+        let manifest = store.read_manifest().unwrap();
+        let entry = manifest.find_for(&component).next().unwrap();
+        assert_eq!(entry.consumers, vec!["concurrent-consumer"]);
+    }
+
+    #[test]
+    fn active_lease_blocks_root_migration() {
+        let temp = tempdir().unwrap();
+        let bytes = b"lifecycle migration";
+        let catalog = v2_file_catalog(bytes);
+        let source_root = temp.path().join("source-root");
+        let target_root = temp.path().join("target-root");
+        let store = Store::open(StoreConfig::new(&source_root, catalog.clone())).unwrap();
+        let component = catalog.components[0].component_ref();
+        store
+            .install_with_provider(
+                InstallRequest::new(component.clone()),
+                &FixtureDownloadProvider::complete(bytes),
+                None,
+            )
+            .unwrap();
+        let lease = store.acquire("migration-consumer", &component).unwrap();
+        assert!(matches!(
+            store.migrate_root(MigrationRequest::new(&target_root), None),
+            Err(StoreError::InvalidOperation(_))
+        ));
+        store.release(&lease.lease_id).unwrap();
+        store
+            .release_consumer("migration-consumer", &component)
+            .unwrap();
+        assert!(
+            store
+                .migrate_root(MigrationRequest::new(&target_root), None)
+                .is_ok()
         );
     }
 }

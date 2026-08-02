@@ -523,8 +523,7 @@ fn reject_active_operations(store: &Store) -> StoreResult<()> {
             )));
         }
     }
-    let leases = store.root().join("leases");
-    if leases.is_dir() && fs::read_dir(leases)?.next().is_some() {
+    if crate::lifecycle::has_active_managed_leases(store)? {
         return Err(StoreError::InvalidOperation(
             "存在活动租约，不能迁移 Store 根目录".into(),
         ));

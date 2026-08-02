@@ -14,6 +14,8 @@ pub enum StoreError {
     InvalidManifest(String),
     #[error("操作日志无效：{0}")]
     InvalidOperation(String),
+    #[error("组件租约无效：{0}")]
+    InvalidLease(String),
     #[error("托管安装失败：{0}")]
     InvalidInstall(String),
     #[error("组件下载失败：{0}")]
@@ -36,6 +38,8 @@ pub enum StoreError {
     PathNotFound(PathBuf),
     #[error("组件未安装或未通过校验：{0}")]
     ComponentUnavailable(String),
+    #[error("组件仍在使用：{0}")]
+    ComponentInUse(String),
 }
 
 pub type StoreResult<T> = Result<T, StoreError>;

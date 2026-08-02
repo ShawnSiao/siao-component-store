@@ -106,6 +106,30 @@ def main() -> None:
         },
         SCHEMA_DIR / "operation-journal.schema.json",
     )
+    lease_validator = Draft202012Validator(schemas["lease.schema.json"])
+    validate_instance(
+        lease_validator,
+        {
+            "schemaVersion": 1,
+            "protocolVersion": 1,
+            "leaseId": "fixture-lease-1",
+            "consumerId": "fixture-consumer",
+            "component": {
+                "componentId": "fixture-model",
+                "version": "1",
+                "variant": {"platform": "windows"},
+            },
+            "artifactSha256": "00" * 32,
+            "installation": "managed",
+            "packageId": "11" * 32,
+            "processId": 1,
+            "ttlMs": 30000,
+            "createdAtMs": 1,
+            "lastHeartbeatAtMs": 1,
+            "expiresAtMs": 30001,
+        },
+        SCHEMA_DIR / "lease.schema.json",
+    )
     validate_instance(
         catalog_validator,
         v2_catalog_fixture(),
