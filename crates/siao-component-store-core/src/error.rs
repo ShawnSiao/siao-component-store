@@ -1,0 +1,29 @@
+use std::path::PathBuf;
+
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum StoreError {
+    #[error("文件系统错误：{0}")]
+    FileSystem(#[from] std::io::Error),
+    #[error("JSON 错误：{0}")]
+    Json(#[from] serde_json::Error),
+    #[error("组件清单无效：{0}")]
+    InvalidCatalog(String),
+    #[error("Store manifest 无效：{0}")]
+    InvalidManifest(String),
+    #[error("组件目录位置配置无效：{0}")]
+    InvalidLocation(String),
+    #[error("未知组件：{0}")]
+    UnknownComponent(String),
+    #[error("组件引用无效：{0}")]
+    InvalidComponentReference(String),
+    #[error("消费者 ID 无效：{0}")]
+    InvalidConsumerId(String),
+    #[error("路径不存在：{0}")]
+    PathNotFound(PathBuf),
+    #[error("组件未安装或未通过校验：{0}")]
+    ComponentUnavailable(String),
+}
+
+pub type StoreResult<T> = Result<T, StoreError>;

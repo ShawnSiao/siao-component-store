@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://siao.local/schemas/component-store/store-manifest.schema.json",
+  "title": "Siao Component Store manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "protocolVersion", "entries"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schemaVersion": { "const": 1 },
+    "protocolVersion": { "const": 1 },
+    "entries": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/entry" }
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-fA-F0-9]{64}$"
+    },
+    "safePath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?![A-Za-z]:)(?![/\\\\])(?!.*(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$)).+$"
+    },
+    "variant": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+      }
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "componentId",
+        "version",
+        "variant",
+        "artifactSha256",
+        "installation",
+        "verificationStatus",
+        "consumers"
+      ],
+      "properties": {
+        "componentId": { "$ref": "#/$defs/identifier" },
+        "version": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "variant": { "$ref": "#/$defs/variant" },
+        "artifactSha256": { "$ref": "#/$defs/sha256" },
+        "fileManifestSha256": { "$ref": "#/$defs/sha256" },
+        "installation": { "enum": ["managed", "external"] },
+        "relativePath": { "$ref": "#/$defs/safePath" },
+        "externalPath": { "type": "string", "minLength": 1 },
+        "verificationStatus": {
+          "enum": ["verified", "unverified", "failed", "verified_archive"]
+        },
+        "consumers": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/identifier" }
+        },
+        "registeredAtMs": { "type": "integer", "minimum": 0 },
+        "lastVerifiedAtMs": { "type": "integer", "minimum": 0 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "installation": { "const": "managed" } } },
+          "then": {
+            "required": ["relativePath"],
+            "not": { "required": ["externalPath"] }
+          }
+        },
+        {
+          "if": { "properties": { "installation": { "const": "external" } } },
+          "then": {
+            "required": ["externalPath"],
+            "not": { "required": ["relativePath"] }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,11 @@
+/target/
+/output/
+/test-results/
+/.tmp/
+*.part
+*.tmp
+__pycache__/
+
+# Local component-store test roots and downloaded artifacts.
+/component-store-local/
+/test-data/

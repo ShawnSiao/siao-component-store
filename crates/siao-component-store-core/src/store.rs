@@ -1,0 +1,667 @@
+use std::{
+    collections::{BTreeMap, BTreeSet, HashSet},
+    fs::{self, OpenOptions},
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use fs2::FileExt;
+use serde::Serialize;
+
+use crate::{
+    catalog::{
+        ArtifactKind, CatalogComponent, CatalogDocument, ComponentRef, ComponentRequirement,
+        validate_consumer_id,
+    },
+    error::{StoreError, StoreResult},
+    hash::{file_manifest_sha256, sha256_file},
+    location::{config_path, default_root, read_config},
+    manifest::{InstallationKind, ManifestEntry, StoreManifest, VerificationStatus},
+};
+
+const PACKAGES_DIR: &str = "packages";
+const STAGING_DIR: &str = "staging";
+const LOCKS_DIR: &str = "locks";
+const MANIFEST_FILE: &str = "store-manifest.json";
+const MANIFEST_LOCK_FILE: &str = "store-manifest.lock";
+
+#[derive(Clone, Debug)]
+pub struct StoreConfig {
+    pub root: PathBuf,
+    pub catalog: CatalogDocument,
+}
+
+impl StoreConfig {
+    pub fn new(root: impl Into<PathBuf>, catalog: CatalogDocument) -> Self {
+        Self {
+            root: root.into(),
+            catalog,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Store {
+    root: PathBuf,
+    catalog: CatalogDocument,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComponentStatus {
+    pub component_id: String,
+    pub version: String,
+    pub variant: BTreeMap<String, String>,
+    pub state: ComponentState,
+    pub paths: Vec<String>,
+    pub consumers: Vec<String>,
+    pub details: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ComponentState {
+    NotInstalled,
+    Verified,
+    Unverified,
+    Failed,
+    VerifiedArchive,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerificationReport {
+    pub component_id: String,
+    pub version: String,
+    pub variant: BTreeMap<String, String>,
+    pub state: ComponentState,
+    pub path: Option<String>,
+    pub details: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ResolvedComponent {
+    pub component_id: String,
+    pub version: String,
+    pub variant: BTreeMap<String, String>,
+    pub artifact_sha256: String,
+    pub root_path: PathBuf,
+    pub entrypoints: BTreeMap<String, PathBuf>,
+}
+
+impl Store {
+    pub fn open(config: StoreConfig) -> StoreResult<Self> {
+        config.catalog.validate()?;
+        if !config.root.is_absolute() {
+            return Err(StoreError::InvalidLocation(format!(
+                "Store 根目录必须是绝对路径：{}",
+                config.root.display()
+            )));
+        }
+        fs::create_dir_all(&config.root)?;
+        fs::create_dir_all(config.root.join(PACKAGES_DIR))?;
+        fs::create_dir_all(config.root.join(STAGING_DIR))?;
+        fs::create_dir_all(config.root.join(LOCKS_DIR))?;
+        let store = Self {
+            root: config.root,
+            catalog: config.catalog,
+        };
+        store.with_manifest(|_| Ok(()))?;
+        Ok(store)
+    }
+
+    pub fn open_default(catalog: CatalogDocument) -> StoreResult<Self> {
+        let root = if let Some(config_path) = config_path()?.to_str() {
+            read_config(config_path)?.map(|config| PathBuf::from(config.root_path))
+        } else {
+            None
+        }
+        .unwrap_or(default_root()?);
+        Self::open(StoreConfig::new(root, catalog))
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn catalog(&self) -> &CatalogDocument {
+        &self.catalog
+    }
+
+    pub fn manifest_path(&self) -> PathBuf {
+        self.root.join(MANIFEST_FILE)
+    }
+
+    pub fn list_components(&self) -> StoreResult<Vec<ComponentStatus>> {
+        let manifest = self.read_manifest()?;
+        Ok(self
+            .catalog
+            .components
+            .iter()
+            .map(|component| self.status_for_component(component, &manifest))
+            .collect())
+    }
+
+    pub fn register_existing(
+        &self,
+        component_ref: &ComponentRef,
+        path: impl AsRef<Path>,
+        consumer_id: Option<&str>,
+    ) -> StoreResult<ComponentStatus> {
+        if let Some(consumer_id) = consumer_id {
+            validate_consumer_id(consumer_id)?;
+        }
+        let component = self.component(component_ref)?;
+        let path = path.as_ref();
+        if !path.exists() {
+            return Err(StoreError::PathNotFound(path.to_path_buf()));
+        }
+        let canonical_path = path.canonicalize()?;
+        let assessment = assess_component(component, &canonical_path)?;
+        let external_path = canonical_path.to_string_lossy().into_owned();
+        self.with_manifest(|manifest| {
+            if let Some(entry) = manifest.find_mut(component_ref, &external_path) {
+                entry.verification_status = assessment.status.clone().into();
+                entry.last_verified_at_ms = Some(now_ms());
+                if let Some(consumer_id) = consumer_id {
+                    add_consumer(&mut entry.consumers, consumer_id);
+                }
+            } else {
+                let mut entry = ManifestEntry {
+                    component_id: component_ref.component_id.clone(),
+                    version: component_ref.version.clone(),
+                    variant: component_ref.variant.clone(),
+                    artifact_sha256: component_artifact_hash(component),
+                    file_manifest_sha256: component.artifact.file_manifest_sha256.clone(),
+                    installation: InstallationKind::External,
+                    relative_path: None,
+                    external_path: Some(external_path.clone()),
+                    verification_status: assessment.status.clone().into(),
+                    consumers: Vec::new(),
+                    registered_at_ms: Some(now_ms()),
+                    last_verified_at_ms: Some(now_ms()),
+                };
+                if let Some(consumer_id) = consumer_id {
+                    add_consumer(&mut entry.consumers, consumer_id);
+                }
+                manifest.entries.push(entry);
+            }
+            Ok(self.status_for_component(component, manifest))
+        })
+    }
+
+    pub fn verify(&self, component_ref: &ComponentRef) -> StoreResult<VerificationReport> {
+        let component = self.component(component_ref)?;
+        self.with_manifest(|manifest| {
+            let mut reports = Vec::new();
+            for entry in manifest.entries.iter_mut().filter(|entry| {
+                entry.component_id == component_ref.component_id
+                    && entry.version == component_ref.version
+                    && entry.variant == component_ref.variant
+            }) {
+                let path = self.entry_path(entry)?;
+                let assessment = assess_component(component, &path)?;
+                entry.verification_status = assessment.status.clone().into();
+                entry.last_verified_at_ms = Some(now_ms());
+                reports.push(VerificationReport {
+                    component_id: component_ref.component_id.clone(),
+                    version: component_ref.version.clone(),
+                    variant: component_ref.variant.clone(),
+                    state: assessment.status.into(),
+                    path: Some(path.to_string_lossy().into_owned()),
+                    details: assessment.details,
+                });
+            }
+            if let Some(report) = reports
+                .iter()
+                .find(|report| report.state == ComponentState::Verified)
+            {
+                return Ok(report.clone());
+            }
+            if let Some(report) = reports.into_iter().next() {
+                return Ok(report);
+            }
+            Ok(VerificationReport {
+                component_id: component_ref.component_id.clone(),
+                version: component_ref.version.clone(),
+                variant: component_ref.variant.clone(),
+                state: ComponentState::NotInstalled,
+                path: None,
+                details: vec!["组件尚未登记".into()],
+            })
+        })
+    }
+
+    pub fn resolve(&self, requirement: &ComponentRequirement) -> StoreResult<ResolvedComponent> {
+        let component_ref = requirement.component_ref();
+        let component = self.component(&component_ref)?;
+        for capability in &requirement.capabilities {
+            if !component
+                .capabilities
+                .iter()
+                .any(|candidate| candidate == capability)
+            {
+                return Err(StoreError::ComponentUnavailable(format!(
+                    "{} 缺少能力 {}",
+                    component.component_key(),
+                    capability
+                )));
+            }
+        }
+        let manifest = self.read_manifest()?;
+        for entry in manifest.find_for(&component_ref) {
+            let path = self.entry_path(entry)?;
+            let assessment = assess_component(component, &path)?;
+            if assessment.status == AssessmentStatus::Verified {
+                let entrypoints = resolve_entrypoints(component, &path)?;
+                return Ok(ResolvedComponent {
+                    component_id: component.component_id.clone(),
+                    version: component.version.clone(),
+                    variant: component.variant.clone(),
+                    artifact_sha256: component_artifact_hash(component),
+                    root_path: path,
+                    entrypoints,
+                });
+            }
+        }
+        Err(StoreError::ComponentUnavailable(component.component_key()))
+    }
+
+    fn component(&self, component_ref: &ComponentRef) -> StoreResult<&CatalogComponent> {
+        self.catalog
+            .find_component(component_ref)
+            .ok_or_else(|| StoreError::UnknownComponent(component_ref.component_id.clone()))
+    }
+
+    fn status_for_component(
+        &self,
+        component: &CatalogComponent,
+        manifest: &StoreManifest,
+    ) -> ComponentStatus {
+        let component_ref = component.component_ref();
+        let entries = manifest.find_for(&component_ref).collect::<Vec<_>>();
+        if entries.is_empty() {
+            return ComponentStatus {
+                component_id: component.component_id.clone(),
+                version: component.version.clone(),
+                variant: component.variant.clone(),
+                state: ComponentState::NotInstalled,
+                paths: Vec::new(),
+                consumers: Vec::new(),
+                details: vec!["组件尚未登记".into()],
+            };
+        }
+        let mut state = ComponentState::Failed;
+        let mut paths = Vec::new();
+        let mut consumers = HashSet::new();
+        let mut details = Vec::new();
+        for entry in entries {
+            if let Ok(path) = self.entry_path(entry) {
+                paths.push(path.to_string_lossy().into_owned());
+                if let Ok(assessment) = assess_component(component, &path) {
+                    let candidate_state: ComponentState = assessment.status.into();
+                    if candidate_state == ComponentState::Verified {
+                        state = ComponentState::Verified;
+                    } else if state != ComponentState::Verified {
+                        state = candidate_state;
+                    }
+                    details.extend(assessment.details);
+                } else if state != ComponentState::Verified {
+                    state = ComponentState::Failed;
+                }
+            }
+            consumers.extend(entry.consumers.iter().cloned());
+        }
+        let mut consumers = consumers.into_iter().collect::<Vec<_>>();
+        consumers.sort();
+        ComponentStatus {
+            component_id: component.component_id.clone(),
+            version: component.version.clone(),
+            variant: component.variant.clone(),
+            state,
+            paths,
+            consumers,
+            details,
+        }
+    }
+
+    fn entry_path(&self, entry: &ManifestEntry) -> StoreResult<PathBuf> {
+        match entry.installation {
+            InstallationKind::Managed => {
+                let relative = entry.relative_path.as_deref().ok_or_else(|| {
+                    StoreError::InvalidManifest("managed entry 缺少 relativePath".into())
+                })?;
+                Ok(self.root.join(relative))
+            }
+            InstallationKind::External => entry
+                .external_path
+                .as_ref()
+                .map(PathBuf::from)
+                .ok_or_else(|| {
+                    StoreError::InvalidManifest("external entry 缺少 externalPath".into())
+                }),
+        }
+    }
+
+    fn read_manifest(&self) -> StoreResult<StoreManifest> {
+        let path = self.manifest_path();
+        if !path.is_file() {
+            return Ok(StoreManifest::empty());
+        }
+        let manifest: StoreManifest = serde_json::from_slice(&fs::read(path)?)?;
+        manifest.validate()?;
+        Ok(manifest)
+    }
+
+    fn with_manifest<T>(
+        &self,
+        operation: impl FnOnce(&mut StoreManifest) -> StoreResult<T>,
+    ) -> StoreResult<T> {
+        let lock_path = self.root.join(LOCKS_DIR).join(MANIFEST_LOCK_FILE);
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(lock_path)?;
+        lock.lock_exclusive()?;
+        let mut manifest = self.read_manifest()?;
+        let result = operation(&mut manifest);
+        if result.is_ok() {
+            self.write_manifest(&manifest)?;
+        }
+        drop(lock);
+        result
+    }
+
+    fn write_manifest(&self, manifest: &StoreManifest) -> StoreResult<()> {
+        manifest.validate()?;
+        let path = self.manifest_path();
+        let partial = path.with_extension("json.part");
+        fs::write(&partial, serde_json::to_vec_pretty(manifest)?)?;
+        if path.exists() {
+            fs::remove_file(&path)?;
+        }
+        fs::rename(partial, path)?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Assessment {
+    status: AssessmentStatus,
+    details: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum AssessmentStatus {
+    Verified,
+    Unverified,
+    Failed,
+    VerifiedArchive,
+}
+
+impl From<AssessmentStatus> for ComponentState {
+    fn from(value: AssessmentStatus) -> Self {
+        match value {
+            AssessmentStatus::Verified => Self::Verified,
+            AssessmentStatus::Unverified => Self::Unverified,
+            AssessmentStatus::Failed => Self::Failed,
+            AssessmentStatus::VerifiedArchive => Self::VerifiedArchive,
+        }
+    }
+}
+
+impl From<AssessmentStatus> for VerificationStatus {
+    fn from(value: AssessmentStatus) -> Self {
+        match value {
+            AssessmentStatus::Verified => Self::Verified,
+            AssessmentStatus::Unverified => Self::Unverified,
+            AssessmentStatus::Failed => Self::Failed,
+            AssessmentStatus::VerifiedArchive => Self::VerifiedArchive,
+        }
+    }
+}
+
+fn assess_component(component: &CatalogComponent, path: &Path) -> StoreResult<Assessment> {
+    if !path.exists() {
+        return Ok(Assessment {
+            status: AssessmentStatus::Unverified,
+            details: vec![format!("路径不存在：{}", path.display())],
+        });
+    }
+    match component.artifact.kind {
+        ArtifactKind::File | ArtifactKind::Archive => {
+            if !path.is_file() {
+                return Ok(Assessment {
+                    status: AssessmentStatus::Failed,
+                    details: vec![format!("不是文件：{}", path.display())],
+                });
+            }
+            let metadata = fs::metadata(path)?;
+            let expected_size = component.artifact.size_bytes;
+            let expected_hash =
+                component.artifact.sha256.as_deref().ok_or_else(|| {
+                    StoreError::InvalidCatalog("文件组件缺少 artifact.sha256".into())
+                })?;
+            if metadata.len() != expected_size {
+                return Ok(Assessment {
+                    status: AssessmentStatus::Failed,
+                    details: vec![format!(
+                        "大小不匹配：期望 {}，实际 {}",
+                        expected_size,
+                        metadata.len()
+                    )],
+                });
+            }
+            let actual_hash = sha256_file(path)?;
+            if !actual_hash.eq_ignore_ascii_case(expected_hash) {
+                return Ok(Assessment {
+                    status: AssessmentStatus::Failed,
+                    details: vec![format!(
+                        "SHA-256 不匹配：期望 {}，实际 {}",
+                        expected_hash, actual_hash
+                    )],
+                });
+            }
+            Ok(Assessment {
+                status: if component.artifact.kind == ArtifactKind::Archive {
+                    AssessmentStatus::VerifiedArchive
+                } else {
+                    AssessmentStatus::Verified
+                },
+                details: vec!["固定大小和 SHA-256 校验通过".into()],
+            })
+        }
+        ArtifactKind::Directory => {
+            if !path.is_dir() {
+                return Ok(Assessment {
+                    status: AssessmentStatus::Failed,
+                    details: vec![format!("不是目录：{}", path.display())],
+                });
+            }
+            let mut details = Vec::new();
+            for file in &component.artifact.files {
+                let file_path = path.join(&file.path);
+                if !file_path.is_file() {
+                    return Ok(Assessment {
+                        status: AssessmentStatus::Failed,
+                        details: vec![format!("缺少文件：{}", file_path.display())],
+                    });
+                }
+                let metadata = fs::metadata(&file_path)?;
+                if metadata.len() != file.size_bytes {
+                    return Ok(Assessment {
+                        status: AssessmentStatus::Failed,
+                        details: vec![format!("文件大小不匹配：{}", file.path)],
+                    });
+                }
+                let actual_hash = sha256_file(&file_path)?;
+                if !actual_hash.eq_ignore_ascii_case(&file.sha256) {
+                    return Ok(Assessment {
+                        status: AssessmentStatus::Failed,
+                        details: vec![format!("文件 SHA-256 不匹配：{}", file.path)],
+                    });
+                }
+            }
+            let expected_files = component
+                .artifact
+                .files
+                .iter()
+                .map(|file| (normalize_relative_path(&file.path), file.size_bytes))
+                .collect::<BTreeMap<_, _>>();
+            let actual_files = match enumerate_directory_files(path) {
+                Ok(files) => files,
+                Err(detail) => {
+                    return Ok(Assessment {
+                        status: AssessmentStatus::Failed,
+                        details: vec![detail],
+                    });
+                }
+            };
+            if actual_files != expected_files {
+                let expected_paths = expected_files.keys().collect::<BTreeSet<_>>();
+                let actual_paths = actual_files.keys().collect::<BTreeSet<_>>();
+                let missing = expected_paths
+                    .difference(&actual_paths)
+                    .map(|path| path.as_str())
+                    .collect::<Vec<_>>();
+                let unexpected = actual_paths
+                    .difference(&expected_paths)
+                    .map(|path| path.as_str())
+                    .collect::<Vec<_>>();
+                return Ok(Assessment {
+                    status: AssessmentStatus::Failed,
+                    details: vec![format!(
+                        "目录文件集合不匹配：缺少 {:?}，多出 {:?}",
+                        missing, unexpected
+                    )],
+                });
+            }
+            let expected_manifest = component
+                .artifact
+                .file_manifest_sha256
+                .as_deref()
+                .ok_or_else(|| {
+                    StoreError::InvalidCatalog("目录组件缺少 fileManifestSha256".into())
+                })?;
+            let actual_manifest = file_manifest_sha256(&component.artifact.files);
+            if !actual_manifest.eq_ignore_ascii_case(expected_manifest) {
+                return Ok(Assessment {
+                    status: AssessmentStatus::Failed,
+                    details: vec!["清单自身的 fileManifestSha256 不匹配".into()],
+                });
+            }
+            details.push("目录文件清单和 SHA-256 校验通过".into());
+            Ok(Assessment {
+                status: AssessmentStatus::Verified,
+                details,
+            })
+        }
+    }
+}
+
+fn enumerate_directory_files(root: &Path) -> Result<BTreeMap<String, u64>, String> {
+    let mut pending = vec![root.to_path_buf()];
+    let mut files = BTreeMap::new();
+    while let Some(directory) = pending.pop() {
+        let entries = fs::read_dir(&directory)
+            .map_err(|error| format!("目录读取失败：{}：{}", directory.display(), error))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| format!("目录项读取失败：{}", error))?;
+            let entry_path = entry.path();
+            let file_type = entry.file_type().map_err(|error| {
+                format!("文件类型读取失败：{}：{}", entry_path.display(), error)
+            })?;
+            if file_type.is_symlink() {
+                return Err(format!(
+                    "目录包含不支持的符号链接：{}",
+                    entry_path.display()
+                ));
+            }
+            if file_type.is_dir() {
+                pending.push(entry_path);
+                continue;
+            }
+            if !file_type.is_file() {
+                return Err(format!(
+                    "目录包含不支持的文件类型：{}",
+                    entry_path.display()
+                ));
+            }
+            let relative = entry_path
+                .strip_prefix(root)
+                .map_err(|error| format!("目录相对路径计算失败：{}", error))?;
+            let relative = normalize_relative_path(&relative.to_string_lossy());
+            let size = entry
+                .metadata()
+                .map_err(|error| {
+                    format!("文件元数据读取失败：{}：{}", entry_path.display(), error)
+                })?
+                .len();
+            files.insert(relative, size);
+        }
+    }
+    Ok(files)
+}
+
+fn normalize_relative_path(path: &str) -> String {
+    path.replace('\\', "/")
+}
+
+fn resolve_entrypoints(
+    component: &CatalogComponent,
+    base: &Path,
+) -> StoreResult<BTreeMap<String, PathBuf>> {
+    if component.artifact.kind == ArtifactKind::Archive {
+        return Err(StoreError::ComponentUnavailable(format!(
+            "归档尚未展开，不能解析入口：{}",
+            component.component_key()
+        )));
+    }
+    let mut resolved = BTreeMap::new();
+    for (name, relative) in &component.entrypoints {
+        let path = if base.is_file() {
+            if component.entrypoints.len() != 1 {
+                return Err(StoreError::ComponentUnavailable(format!(
+                    "文件组件 {} 有多个入口，无法从单文件路径解析",
+                    component.component_key()
+                )));
+            }
+            base.to_path_buf()
+        } else {
+            base.join(relative)
+        };
+        if !path.is_file() {
+            return Err(StoreError::ComponentUnavailable(format!(
+                "入口文件不存在：{}",
+                path.display()
+            )));
+        }
+        resolved.insert(name.clone(), path);
+    }
+    Ok(resolved)
+}
+
+fn component_artifact_hash(component: &CatalogComponent) -> String {
+    component
+        .artifact
+        .sha256
+        .clone()
+        .or_else(|| component.artifact.file_manifest_sha256.clone())
+        .expect("validated component must have an artifact hash")
+}
+
+fn add_consumer(consumers: &mut Vec<String>, consumer_id: &str) {
+    if !consumers.iter().any(|item| item == consumer_id) {
+        consumers.push(consumer_id.to_owned());
+        consumers.sort();
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}

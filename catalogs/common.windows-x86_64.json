@@ -1,0 +1,367 @@
+{
+  "$schema": "../schemas/catalog.schema.json",
+  "schemaVersion": 1,
+  "protocolVersion": 1,
+  "catalogId": "common.windows-x86_64",
+  "components": [
+    {
+      "componentId": "ffmpeg",
+      "name": "FFmpeg Windows x64 LGPL shared",
+      "description": "FFmpeg 与 FFprobe 的 Windows x64 LGPL shared 构建。",
+      "version": "8.1",
+      "kind": "runtime",
+      "variant": {
+        "platform": "windows",
+        "architecture": "x86_64",
+        "flavor": "lgpl-shared"
+      },
+      "source": {
+        "url": "https://github.com/BtbN/FFmpeg-Builds"
+      },
+      "artifact": {
+        "kind": "archive",
+        "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-07-27-14-00/ffmpeg-n8.1.2-31-g8c9502e9b0-win64-lgpl-shared-8.1.zip",
+        "sizeBytes": 70510962,
+        "sha256": "0c434d097268f8ee61c96eab3faf048ead646f4ff38ee21027012d23f84e5c19",
+        "files": []
+      },
+      "licenses": [
+        {
+          "spdx": "LGPL-2.1-or-later",
+          "noticeFile": "notices/ffmpeg-LGPL-2.1-or-later.txt"
+        }
+      ],
+      "capabilities": [
+        "media_decode",
+        "media_encode",
+        "media_probe"
+      ],
+      "entrypoints": {
+        "ffmpeg": "bin/ffmpeg.exe",
+        "ffprobe": "bin/ffprobe.exe"
+      }
+    },
+    {
+      "componentId": "yt-dlp",
+      "name": "yt-dlp Windows x64",
+      "description": "固定版本的 yt-dlp Windows x64 可执行文件。",
+      "version": "2026.06.09",
+      "kind": "tool",
+      "variant": {
+        "platform": "windows",
+        "architecture": "x86_64"
+      },
+      "source": {
+        "url": "https://github.com/yt-dlp/yt-dlp",
+        "revision": "2026.06.09"
+      },
+      "artifact": {
+        "kind": "file",
+        "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.06.09/yt-dlp.exe",
+        "sizeBytes": 18202192,
+        "sha256": "3a48cb955d55c8821b60ccbdbbc6f61bc958f2f3d3b7ad5eaf3d83a543293a27",
+        "files": []
+      },
+      "licenses": [
+        {
+          "spdx": "GPL-3.0-or-later",
+          "name": "yt-dlp combined executable"
+        },
+        {
+          "spdx": "Unlicense",
+          "name": "yt-dlp source",
+          "noticeFile": "notices/yt-dlp-Unlicense.txt"
+        }
+      ],
+      "capabilities": [
+        "url_import"
+      ],
+      "entrypoints": {
+        "ytDlp": "yt-dlp.exe"
+      },
+      "metadata": {
+        "selfUpdate": false,
+        "thirdPartyNoticeFile": "notices/yt-dlp-GPL-3.0-and-third-party.txt"
+      }
+    },
+    {
+      "componentId": "whisper-runtime",
+      "name": "whisper.cpp CPU x64",
+      "description": "带原媒体时间轴 VAD 能力验证的 Whisper CPU 运行时。",
+      "version": "1.9.1-siaocut.1",
+      "kind": "runtime",
+      "variant": {
+        "platform": "windows",
+        "architecture": "x86_64",
+        "backend": "cpu"
+      },
+      "source": {
+        "url": "https://github.com/ggml-org/whisper.cpp",
+        "revision": "080bbbe85230f624f0b52127f1ae1218247989f9",
+        "contract": "release/whisper-runtime-source.json"
+      },
+      "artifact": {
+        "kind": "directory",
+        "sizeBytes": 9751754,
+        "fileManifestSha256": "e8139dec1e2d4d6476d0e9f74a3edf8a69d152a823a39e7144f2808de364334a",
+        "files": [
+          { "path": "ggml-base.dll", "sizeBytes": 645120, "sha256": "6597f9b40624a6edb7a4f305dd5a9484d19d8ea374187d58d58e943605972ef8" },
+          { "path": "ggml-cpu-alderlake.dll", "sizeBytes": 795648, "sha256": "12cff079e7c304af9325c9e9285c7e1e07f70ac50616ab9ce71b7521a24eb87e" },
+          { "path": "ggml-cpu-cannonlake.dll", "sizeBytes": 839680, "sha256": "6d493d334136e0692226f8be54fca99912ab0d489d12a1ccf30c89559830a66e" },
+          { "path": "ggml-cpu-cascadelake.dll", "sizeBytes": 837632, "sha256": "08c98bec2ba721b4f12936116e6827bf262c72e6fc65a49db03ccb62e182e33f" },
+          { "path": "ggml-cpu-haswell.dll", "sizeBytes": 796672, "sha256": "6929a6b652e89f8bb06f92ce4225b8ad9b2617daf112f95f36fccc3c2ec0c96e" },
+          { "path": "ggml-cpu-icelake.dll", "sizeBytes": 837632, "sha256": "09abc7d0dfb414114320f0e2db1b88f3cb856fb1d4b7f141fbb0fd0d4238e888" },
+          { "path": "ggml-cpu-sandybridge.dll", "sizeBytes": 770560, "sha256": "2e5d5b5961cfd5310a300be724aca44fc14edd0fe380242cc2fc3d466405e069" },
+          { "path": "ggml-cpu-skylakex.dll", "sizeBytes": 839680, "sha256": "1b13a217c148500cf4ddd1446c57b7898b42fa25e1458d92a2f9d2603fd07f81" },
+          { "path": "ggml-cpu-sse42.dll", "sizeBytes": 756736, "sha256": "e5215f87a9d3090d7b85dba1c6a718c18862748ed7c101eb11148d14345c3f2d" },
+          { "path": "ggml-cpu-x64.dll", "sizeBytes": 758784, "sha256": "09d5638a3b6c6d5332b1b761d42a5f2022f24d46651d749e9183ab463d750aea" },
+          { "path": "ggml.dll", "sizeBytes": 66560, "sha256": "a10746ebbd5fdc3e9def2dcfd6a053dcbe08a1fcd3a10d826d17af26665f8174" },
+          { "path": "runtime-metadata.json", "sizeBytes": 5481, "sha256": "1d91160aeb1ad211c51eda4e80c373c0fab6cb8cb0307b2a104786eeb4ce6443" },
+          { "path": "vad-timeline-evidence.json", "sizeBytes": 865, "sha256": "701dad37ae817b3708a7f16918fc1acd0ed3287abd1c63e9e365fee00678ca0f" },
+          { "path": "whisper-cli.exe", "sizeBytes": 489984, "sha256": "1442fa72ed50717a8db52fd4311c59080b7e9d19f90f027c66d9a64da825fad2" },
+          { "path": "whisper.dll", "sizeBytes": 1310720, "sha256": "6ffb066d891550155e334bd3084f5880e7329bcbf5d4d6685cd5bd235684e9d4" }
+        ]
+      },
+      "licenses": [
+        {
+          "spdx": "MIT",
+          "noticeFile": "notices/whisper.cpp-MIT.txt"
+        }
+      ],
+      "capabilities": [
+        "transcription",
+        "vad_timeline.original_media",
+        "runtime_metadata"
+      ],
+      "entrypoints": {
+        "whisper": "whisper-cli.exe"
+      },
+      "metadata": {
+        "runtimeId": "siaocut-whisper-cpu",
+        "sourceCommit": "080bbbe85230f624f0b52127f1ae1218247989f9",
+        "patchSha256": "e8bc54eb4499a2b59cd2b632554d96f45bb7290cc9a37d2b53837be3e9f5fe74",
+        "sourceCapabilities": {
+          "segmentTimestampDomain": "original_media",
+          "tokenApiTimestampDomain": "original_media",
+          "cliJsonTokenTimestampDomain": "original_media"
+        },
+        "vadTimelineVerification": {
+          "status": "verified",
+          "timeDomain": "original_media",
+          "fixtureSha256": "e2d55c32ca5900c677bf86c541dedd98e7e67c31cc0d967d7509b0eba36871cb",
+          "verifier": "tools/test-whisper-vad-timeline.ps1"
+        }
+      }
+    },
+    {
+      "componentId": "whisper-runtime",
+      "name": "whisper.cpp Vulkan x64",
+      "description": "带原媒体时间轴 VAD 能力验证的 Whisper Vulkan 运行时。",
+      "version": "1.9.1-siaocut.1",
+      "kind": "runtime",
+      "variant": {
+        "platform": "windows",
+        "architecture": "x86_64",
+        "backend": "vulkan"
+      },
+      "source": {
+        "url": "https://github.com/ggml-org/whisper.cpp",
+        "revision": "080bbbe85230f624f0b52127f1ae1218247989f9",
+        "contract": "release/whisper-runtime-source.json"
+      },
+      "artifact": {
+        "kind": "directory",
+        "sizeBytes": 58320931,
+        "fileManifestSha256": "7f25e6178a28318172c282627ff0fa69fbd828e8f49123e4278c6130d0cd6b40",
+        "files": [
+          { "path": "ggml-base.dll", "sizeBytes": 645120, "sha256": "753f764c7b43b2ab2188249cee95451edbe28df25d9cc0a48bd8cf9f2746e59b" },
+          { "path": "ggml-cpu-alderlake.dll", "sizeBytes": 795648, "sha256": "409e8ca4ca85960070eb59e90d69413fbec68cfeaf4b202298aaab907047781a" },
+          { "path": "ggml-cpu-cannonlake.dll", "sizeBytes": 839680, "sha256": "c118bd51af336fb178df7c831adf366754359c970dcedc5cd1d9aebdd2a46c26" },
+          { "path": "ggml-cpu-cascadelake.dll", "sizeBytes": 837632, "sha256": "1ec1b9ab6c28675b7dfe7bc6eb3b937613abaa5e074556cd71254907fed7af10" },
+          { "path": "ggml-cpu-haswell.dll", "sizeBytes": 796672, "sha256": "764d15cc33b9ebf0ca5641fcb437f9ff784bc234e796e69a392b20c25c547b73" },
+          { "path": "ggml-cpu-icelake.dll", "sizeBytes": 837632, "sha256": "47d939b3f31f4ef84197d1f151b3eaf4a94bcf2a49387a9ce66f9a70e66773c2" },
+          { "path": "ggml-cpu-sandybridge.dll", "sizeBytes": 770560, "sha256": "cf1e2543189d3a7b535532408ac7a0279e91a758ba347ab4e46d48681dd83ac8" },
+          { "path": "ggml-cpu-skylakex.dll", "sizeBytes": 839680, "sha256": "33758608f3ac833fb1c51053bcc4d81d4d36f89db921497c08a19f93c6e342db" },
+          { "path": "ggml-cpu-sse42.dll", "sizeBytes": 756736, "sha256": "7e9029e57c3a216ecba026e444e06fd772fc0a02ebb3d54e0c0e3c2d885b3330" },
+          { "path": "ggml-cpu-x64.dll", "sizeBytes": 758784, "sha256": "a8fdcec4fff8f7fd4f260933e3ceeb3a967c41f190325b9ff6e6201afd407eb7" },
+          { "path": "ggml-vulkan.dll", "sizeBytes": 48568832, "sha256": "37e511f12c7bccc7e4898fddef79470df70bc1e74eb7b4966b41e70f388e96af" },
+          { "path": "ggml.dll", "sizeBytes": 66560, "sha256": "58164f8fbf4aa2a07788593baca3707fffff568f787111c07121d5c69c4427d6" },
+          { "path": "runtime-metadata.json", "sizeBytes": 5797, "sha256": "a5b8f595ef3321e68d4b72e4242c2a49bf229904c2cf73e3ed9eff5dd6a9d3d6" },
+          { "path": "vad-timeline-evidence.json", "sizeBytes": 894, "sha256": "e0f9df1f9957bbf1c09be55e3a35a4098f362f523a69f4d1f916b5b88f93d88d" },
+          { "path": "whisper-cli.exe", "sizeBytes": 489984, "sha256": "ec6cafcc630cb91abb04bf19561e9979050dbcfd788d5b1d749a672f59b0039c" },
+          { "path": "whisper.dll", "sizeBytes": 1310720, "sha256": "2ee863c56aedc3ba64eab9c9d4e3590d4ba6424f187b131d4bffc10a72011a9c" }
+        ]
+      },
+      "licenses": [
+        {
+          "spdx": "MIT",
+          "noticeFile": "notices/whisper.cpp-MIT.txt"
+        }
+      ],
+      "capabilities": [
+        "transcription",
+        "vad_timeline.original_media",
+        "runtime_metadata",
+        "gpu_acceleration"
+      ],
+      "entrypoints": {
+        "whisper": "whisper-cli.exe"
+      },
+      "metadata": {
+        "runtimeId": "siaocut-whisper-vulkan",
+        "sourceCommit": "080bbbe85230f624f0b52127f1ae1218247989f9",
+        "patchSha256": "e8bc54eb4499a2b59cd2b632554d96f45bb7290cc9a37d2b53837be3e9f5fe74",
+        "vulkanSdk": "1.4.350.0",
+        "sourceCapabilities": {
+          "segmentTimestampDomain": "original_media",
+          "tokenApiTimestampDomain": "original_media",
+          "cliJsonTokenTimestampDomain": "original_media"
+        },
+        "vadTimelineVerification": {
+          "status": "verified",
+          "timeDomain": "original_media",
+          "fixtureSha256": "e2d55c32ca5900c677bf86c541dedd98e7e67c31cc0d967d7509b0eba36871cb",
+          "verifier": "tools/test-whisper-vad-timeline.ps1"
+        }
+      }
+    },
+    {
+      "componentId": "whisper-vad",
+      "name": "Silero VAD for whisper.cpp",
+      "description": "Whisper 转写使用的 Silero VAD 模型。",
+      "version": "6.2.0",
+      "kind": "model",
+      "variant": {
+        "platform": "windows",
+        "architecture": "x86_64",
+        "model": "silero-v6.2"
+      },
+      "source": {
+        "url": "https://huggingface.co/ggml-org/whisper-vad",
+        "revision": "main"
+      },
+      "artifact": {
+        "kind": "file",
+        "url": "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin",
+        "sizeBytes": 885098,
+        "sha256": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987",
+        "files": []
+      },
+      "licenses": [
+        {
+          "spdx": "MIT",
+          "noticeFile": "notices/Silero-VAD-MIT.txt"
+        }
+      ],
+      "capabilities": [
+        "vad"
+      ],
+      "entrypoints": {
+        "vadModel": "ggml-silero-v6.2.0.bin"
+      }
+    },
+    {
+      "componentId": "whisper-model",
+      "name": "Whisper tiny model",
+      "description": "Whisper tiny 模型。",
+      "version": "1",
+      "kind": "model",
+      "variant": {
+        "platform": "windows",
+        "architecture": "x86_64",
+        "model": "tiny"
+      },
+      "source": {
+        "url": "https://huggingface.co/ggerganov/whisper.cpp"
+      },
+      "artifact": {
+        "kind": "file",
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin",
+        "sizeBytes": 77691713,
+        "sha256": "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
+        "files": []
+      },
+      "licenses": [
+        {
+          "spdx": "MIT",
+          "noticeFile": "notices/Whisper-model-MIT.txt"
+        }
+      ],
+      "capabilities": [
+        "transcription_model"
+      ],
+      "entrypoints": {
+        "model": "ggml-tiny.bin"
+      }
+    },
+    {
+      "componentId": "whisper-model",
+      "name": "Whisper base model",
+      "description": "Whisper base 模型。",
+      "version": "1",
+      "kind": "model",
+      "variant": {
+        "platform": "windows",
+        "architecture": "x86_64",
+        "model": "base"
+      },
+      "source": {
+        "url": "https://huggingface.co/ggerganov/whisper.cpp"
+      },
+      "artifact": {
+        "kind": "file",
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin",
+        "sizeBytes": 147951465,
+        "sha256": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+        "files": []
+      },
+      "licenses": [
+        {
+          "spdx": "MIT",
+          "noticeFile": "notices/Whisper-model-MIT.txt"
+        }
+      ],
+      "capabilities": [
+        "transcription_model"
+      ],
+      "entrypoints": {
+        "model": "ggml-base.bin"
+      }
+    },
+    {
+      "componentId": "whisper-model",
+      "name": "Whisper small model",
+      "description": "Whisper small 模型。",
+      "version": "1",
+      "kind": "model",
+      "variant": {
+        "platform": "windows",
+        "architecture": "x86_64",
+        "model": "small"
+      },
+      "source": {
+        "url": "https://huggingface.co/ggerganov/whisper.cpp"
+      },
+      "artifact": {
+        "kind": "file",
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin",
+        "sizeBytes": 487601967,
+        "sha256": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+        "files": []
+      },
+      "licenses": [
+        {
+          "spdx": "MIT",
+          "noticeFile": "notices/Whisper-model-MIT.txt"
+        }
+      ],
+      "capabilities": [
+        "transcription_model"
+      ],
+      "entrypoints": {
+        "model": "ggml-small.bin"
+      }
+    }
+  ],
+  "requirements": []
+}

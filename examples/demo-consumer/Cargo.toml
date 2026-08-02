@@ -1,0 +1,10 @@
+[package]
+name = "siao-component-store-demo-consumer"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+siao-component-store-core = { path = "../../crates/siao-component-store-core" }
