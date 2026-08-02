@@ -828,7 +828,11 @@ fn extract_zip_safely(
         let safe_name = entry
             .enclosed_name()
             .ok_or_else(|| StoreError::InvalidArchive(format!("归档路径不安全：{}", raw_name)))?;
-        let safe_name = safe_name.to_string_lossy().replace('\\', "/");
+        let safe_name = safe_name
+            .to_string_lossy()
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_owned();
         if safe_name != normalized || !seen_paths.insert(safe_name.clone()) {
             return Err(StoreError::InvalidArchive(format!(
                 "归档路径重复或规范化不一致：{}",
@@ -897,6 +901,13 @@ fn validate_archive_entry_name(name: &str) -> StoreResult<String> {
             name
         )));
     }
+    let normalized = normalized.trim_end_matches('/');
+    if normalized.is_empty() {
+        return Err(StoreError::InvalidArchive(format!(
+            "归档包含空目录路径：{}",
+            name
+        )));
+    }
     let parts = normalized.split('/').collect::<Vec<_>>();
     if parts
         .iter()
@@ -907,7 +918,7 @@ fn validate_archive_entry_name(name: &str) -> StoreResult<String> {
             name
         )));
     }
-    Ok(normalized)
+    Ok(normalized.to_owned())
 }
 
 fn verify_download(path: &Path, expected_size: &u64, expected_sha256: &str) -> StoreResult<()> {

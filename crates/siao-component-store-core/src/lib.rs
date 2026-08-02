@@ -243,6 +243,19 @@ mod tests {
         archive.finish().unwrap().into_inner()
     }
 
+    fn zip_bytes_with_directory_entry(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let cursor = Cursor::new(Vec::new());
+        let mut archive = zip::ZipWriter::new(cursor);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        archive.add_directory("bin/", options).unwrap();
+        for (path, bytes) in entries {
+            archive.start_file(*path, options).unwrap();
+            archive.write_all(bytes).unwrap();
+        }
+        archive.finish().unwrap().into_inner()
+    }
+
     fn v2_directory_catalog(archive_bytes: &[u8]) -> CatalogDocument {
         let files = vec![
             FileEntry {
@@ -527,7 +540,24 @@ mod tests {
 
         assert_eq!(common.components.len(), 8);
         assert_eq!(verified_v2.schema_version, CATALOG_SCHEMA_VERSION);
-        assert_eq!(verified_v2.components.len(), 5);
+        assert_eq!(verified_v2.components.len(), 6);
+        let ffmpeg = verified_v2
+            .components
+            .iter()
+            .find(|component| component.component_id == "ffmpeg")
+            .unwrap();
+        assert_eq!(ffmpeg.artifact.kind, ArtifactKind::Directory);
+        assert_eq!(
+            ffmpeg.artifact.distribution.as_ref().unwrap().kind,
+            DistributionKind::Archive
+        );
+        assert!(
+            ffmpeg
+                .entrypoints
+                .get("ffmpeg")
+                .unwrap()
+                .contains("ffmpeg-n8.1.2-31-g8c9502e9b0-win64-lgpl-shared-8.1/")
+        );
         assert_eq!(siao_cut.requirements.len(), 8);
         assert_eq!(siao_vplay.requirements.len(), 7);
         assert!(common.components.iter().any(|component| {
@@ -662,7 +692,10 @@ mod tests {
 
     #[test]
     fn installs_and_verifies_a_zip_payload_without_allowing_extra_files() {
-        let archive = zip_bytes(&[("bin/first.dll", b"first"), ("bin/second.dll", b"second")]);
+        let archive = zip_bytes_with_directory_entry(&[
+            ("bin/first.dll", b"first"),
+            ("bin/second.dll", b"second"),
+        ]);
         let catalog = v2_directory_catalog(&archive);
         let temp = tempdir().unwrap();
         let store =
