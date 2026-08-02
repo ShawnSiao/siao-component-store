@@ -392,6 +392,16 @@ impl Artifact {
                 StoreError::InvalidCatalog("catalog schema v2 缺少 artifact.distribution".into())
             })?;
             distribution.validate()?;
+            match (&self.kind, &distribution.kind) {
+                (ArtifactKind::File, DistributionKind::File)
+                | (ArtifactKind::Directory, DistributionKind::Archive) => {}
+                (artifact_kind, distribution_kind) => {
+                    return Err(StoreError::InvalidCatalog(format!(
+                        "catalog schema v2 的 artifact.kind {:?} 与 distribution.kind {:?} 不匹配",
+                        artifact_kind, distribution_kind
+                    )));
+                }
+            }
         }
         match self.kind {
             ArtifactKind::File | ArtifactKind::Archive => {

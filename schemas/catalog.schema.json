@@ -181,6 +181,26 @@
               }
             }
           ]
+        },
+        {
+          "oneOf": [
+            {
+              "properties": {
+                "kind": { "const": "file" },
+                "distribution": {
+                  "properties": { "kind": { "const": "file" } }
+                }
+              }
+            },
+            {
+              "properties": {
+                "kind": { "const": "directory" },
+                "distribution": {
+                  "properties": { "kind": { "const": "archive" } }
+                }
+              }
+            }
+          ]
         }
       ]
     },

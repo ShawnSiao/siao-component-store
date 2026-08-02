@@ -1,0 +1,192 @@
+{
+  "$schema": "../schemas/catalog.schema.json",
+  "schemaVersion": 2,
+  "protocolVersion": 1,
+  "catalogId": "common.verified.windows-x86_64.v2",
+  "components": [
+    {
+      "componentId": "yt-dlp",
+      "name": "yt-dlp Windows x64",
+      "description": "固定版本的 yt-dlp Windows x64 可执行文件。",
+      "version": "2026.06.09",
+      "kind": "tool",
+      "variant": {
+        "platform": "windows",
+        "architecture": "x86_64"
+      },
+      "source": {
+        "url": "https://github.com/yt-dlp/yt-dlp",
+        "revision": "2026.06.09"
+      },
+      "artifact": {
+        "kind": "file",
+        "installedSizeBytes": 18202192,
+        "sha256": "3a48cb955d55c8821b60ccbdbbc6f61bc958f2f3d3b7ad5eaf3d83a543293a27",
+        "distribution": {
+          "kind": "file",
+          "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.06.09/yt-dlp.exe",
+          "downloadSizeBytes": 18202192,
+          "downloadSha256": "3a48cb955d55c8821b60ccbdbbc6f61bc958f2f3d3b7ad5eaf3d83a543293a27"
+        }
+      },
+      "licenses": [
+        {
+          "spdx": "GPL-3.0-or-later",
+          "name": "yt-dlp combined executable"
+        },
+        {
+          "spdx": "Unlicense",
+          "name": "yt-dlp source",
+          "noticeFile": "notices/yt-dlp-Unlicense.txt"
+        }
+      ],
+      "capabilities": ["url_import"],
+      "entrypoints": {"ytDlp": "yt-dlp.exe"},
+      "metadata": {
+        "selfUpdate": false,
+        "thirdPartyNoticeFile": "notices/yt-dlp-GPL-3.0-and-third-party.txt"
+      }
+    },
+    {
+      "componentId": "whisper-vad",
+      "name": "Silero VAD for whisper.cpp",
+      "description": "Whisper 转写使用的 Silero VAD 模型。",
+      "version": "6.2.0",
+      "kind": "model",
+      "variant": {
+        "platform": "windows",
+        "architecture": "x86_64",
+        "model": "silero-v6.2"
+      },
+      "source": {
+        "url": "https://huggingface.co/ggml-org/whisper-vad",
+        "revision": "9ffd54a1e1ee413ddf265af9913beaf518d1639b"
+      },
+      "artifact": {
+        "kind": "file",
+        "installedSizeBytes": 885098,
+        "sha256": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987",
+        "distribution": {
+          "kind": "file",
+          "url": "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v6.2.0.bin",
+          "downloadSizeBytes": 885098,
+          "downloadSha256": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"
+        }
+      },
+      "licenses": [
+        {
+          "spdx": "MIT",
+          "noticeFile": "notices/Silero-VAD-MIT.txt"
+        }
+      ],
+      "capabilities": ["vad"],
+      "entrypoints": {"vadModel": "ggml-silero-v6.2.0.bin"}
+    },
+    {
+      "componentId": "whisper-model",
+      "name": "Whisper tiny model",
+      "description": "Whisper tiny 模型。",
+      "version": "1",
+      "kind": "model",
+      "variant": {
+        "platform": "windows",
+        "architecture": "x86_64",
+        "model": "tiny"
+      },
+      "source": {
+        "url": "https://huggingface.co/ggerganov/whisper.cpp",
+        "revision": "5359861c739e955e79d9a303bcbc70fb988958b1"
+      },
+      "artifact": {
+        "kind": "file",
+        "installedSizeBytes": 77691713,
+        "sha256": "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
+        "distribution": {
+          "kind": "file",
+          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.bin",
+          "downloadSizeBytes": 77691713,
+          "downloadSha256": "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"
+        }
+      },
+      "licenses": [
+        {
+          "spdx": "MIT",
+          "noticeFile": "notices/Whisper-model-MIT.txt"
+        }
+      ],
+      "capabilities": ["transcription_model"],
+      "entrypoints": {"model": "ggml-tiny.bin"}
+    },
+    {
+      "componentId": "whisper-model",
+      "name": "Whisper base model",
+      "description": "Whisper base 模型。",
+      "version": "1",
+      "kind": "model",
+      "variant": {
+        "platform": "windows",
+        "architecture": "x86_64",
+        "model": "base"
+      },
+      "source": {
+        "url": "https://huggingface.co/ggerganov/whisper.cpp",
+        "revision": "5359861c739e955e79d9a303bcbc70fb988958b1"
+      },
+      "artifact": {
+        "kind": "file",
+        "installedSizeBytes": 147951465,
+        "sha256": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+        "distribution": {
+          "kind": "file",
+          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin",
+          "downloadSizeBytes": 147951465,
+          "downloadSha256": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"
+        }
+      },
+      "licenses": [
+        {
+          "spdx": "MIT",
+          "noticeFile": "notices/Whisper-model-MIT.txt"
+        }
+      ],
+      "capabilities": ["transcription_model"],
+      "entrypoints": {"model": "ggml-base.bin"}
+    },
+    {
+      "componentId": "whisper-model",
+      "name": "Whisper small model",
+      "description": "Whisper small 模型。",
+      "version": "1",
+      "kind": "model",
+      "variant": {
+        "platform": "windows",
+        "architecture": "x86_64",
+        "model": "small"
+      },
+      "source": {
+        "url": "https://huggingface.co/ggerganov/whisper.cpp",
+        "revision": "5359861c739e955e79d9a303bcbc70fb988958b1"
+      },
+      "artifact": {
+        "kind": "file",
+        "installedSizeBytes": 487601967,
+        "sha256": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+        "distribution": {
+          "kind": "file",
+          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.bin",
+          "downloadSizeBytes": 487601967,
+          "downloadSha256": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b"
+        }
+      },
+      "licenses": [
+        {
+          "spdx": "MIT",
+          "noticeFile": "notices/Whisper-model-MIT.txt"
+        }
+      ],
+      "capabilities": ["transcription_model"],
+      "entrypoints": {"model": "ggml-small.bin"}
+    }
+  ],
+  "requirements": []
+}

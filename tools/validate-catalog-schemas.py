@@ -57,6 +57,13 @@ def validate_instance(
         raise SystemExit(messages)
 
 
+def assert_invalid(
+    validator: Draft202012Validator, instance: object, description: str
+) -> None:
+    if not list(validator.iter_errors(instance)):
+        raise SystemExit(f"schema-negative-fixture-accepted: {description}")
+
+
 def main() -> None:
     schemas = {}
     for schema_path in sorted(SCHEMA_DIR.glob("*.schema.json")):
@@ -135,6 +142,12 @@ def main() -> None:
         v2_catalog_fixture(),
         SCHEMA_DIR / "catalog.schema.json",
     )
+    invalid_archive_payload = v2_catalog_fixture()
+    invalid_archive_payload["components"][0]["artifact"]["kind"] = "archive"
+    assert_invalid(catalog_validator, invalid_archive_payload, "v2 archive artifact")
+    invalid_distribution = v2_catalog_fixture()
+    invalid_distribution["components"][0]["artifact"]["distribution"]["kind"] = "archive"
+    assert_invalid(catalog_validator, invalid_distribution, "file artifact with archive distribution")
     print("schema-fixtures-valid")
 
 

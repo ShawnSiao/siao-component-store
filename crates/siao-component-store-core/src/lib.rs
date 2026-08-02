@@ -519,8 +519,13 @@ mod tests {
             CatalogDocument::from_path(catalog_dir.join("siao-cut.catalog.json")).unwrap();
         let siao_vplay =
             CatalogDocument::from_path(catalog_dir.join("siao-vplay.catalog.json")).unwrap();
+        let verified_v2 =
+            CatalogDocument::from_path(catalog_dir.join("common.verified.windows-x86_64.v2.json"))
+                .unwrap();
 
         assert_eq!(common.components.len(), 8);
+        assert_eq!(verified_v2.schema_version, CATALOG_SCHEMA_VERSION);
+        assert_eq!(verified_v2.components.len(), 5);
         assert_eq!(siao_cut.requirements.len(), 8);
         assert_eq!(siao_vplay.requirements.len(), 7);
         assert!(common.components.iter().any(|component| {
@@ -549,6 +554,30 @@ mod tests {
 
         let encoded = serde_json::to_vec(&catalog).unwrap();
         CatalogDocument::from_json(&encoded).unwrap();
+    }
+
+    #[test]
+    fn rejects_v2_legacy_archive_payload_and_mismatched_distribution() {
+        let mut archive_payload = v2_file_catalog(b"payload");
+        archive_payload.components[0].artifact.kind = ArtifactKind::Archive;
+        assert!(matches!(
+            archive_payload.validate(),
+            Err(StoreError::InvalidCatalog(message))
+                if message.contains("artifact.kind") && message.contains("distribution.kind")
+        ));
+
+        let mut mismatched_distribution = v2_file_catalog(b"payload");
+        mismatched_distribution.components[0].artifact.distribution = Some(Distribution {
+            kind: DistributionKind::Archive,
+            url: "https://example.com/fixture.zip".into(),
+            download_size_bytes: 7,
+            download_sha256: file_hash(b"payload"),
+        });
+        assert!(matches!(
+            mismatched_distribution.validate(),
+            Err(StoreError::InvalidCatalog(message))
+                if message.contains("artifact.kind") && message.contains("distribution.kind")
+        ));
     }
 
     #[test]
