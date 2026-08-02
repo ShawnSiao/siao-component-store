@@ -15,13 +15,14 @@ use crate::{
     },
     error::{StoreError, StoreResult},
     hash::{file_manifest_sha256, sha256_file},
+    install::{self, DownloadProvider, InstallRequest, InstallResult, ProgressEvent},
     location::{config_path, default_root, read_config},
     manifest::{InstallationKind, ManifestEntry, StoreManifest, VerificationStatus},
     operation::{OperationJournal, OperationState, validate_operation_id},
 };
 
-const PACKAGES_DIR: &str = "packages";
-const STAGING_DIR: &str = "staging";
+pub(crate) const PACKAGES_DIR: &str = "packages";
+pub(crate) const STAGING_DIR: &str = "staging";
 const OPERATIONS_DIR: &str = "operations";
 const LOCKS_DIR: &str = "locks";
 const MANIFEST_FILE: &str = "store-manifest.json";
@@ -110,6 +111,7 @@ impl Store {
             catalog: config.catalog,
         };
         store.with_manifest(|_| Ok(()))?;
+        store.recover_operations()?;
         Ok(store)
     }
 
@@ -182,6 +184,80 @@ impl Store {
             .iter()
             .map(|component| self.status_for_component(component, &manifest))
             .collect())
+    }
+
+    pub fn install(
+        &self,
+        request: InstallRequest,
+        observer: Option<&mut dyn FnMut(ProgressEvent)>,
+    ) -> StoreResult<InstallResult> {
+        let provider = install::HttpDownloadProvider;
+        self.install_with_provider(request, &provider, observer)
+    }
+
+    pub fn install_with_provider(
+        &self,
+        request: InstallRequest,
+        provider: &dyn DownloadProvider,
+        observer: Option<&mut dyn FnMut(ProgressEvent)>,
+    ) -> StoreResult<InstallResult> {
+        install::install(self, request, provider, observer)
+    }
+
+    pub fn pause(&self, operation_id: &str) -> StoreResult<OperationJournal> {
+        let mut operation = self.read_operation(operation_id)?;
+        if operation.state != OperationState::Downloading {
+            return Err(StoreError::InvalidOperation(format!(
+                "操作 {} 当前不能暂停：{:?}",
+                operation_id, operation.state
+            )));
+        }
+        operation.transition(OperationState::Paused)?;
+        self.write_operation(&operation)?;
+        Ok(operation)
+    }
+
+    pub fn resume(
+        &self,
+        operation_id: &str,
+        observer: Option<&mut dyn FnMut(ProgressEvent)>,
+    ) -> StoreResult<InstallResult> {
+        let operation = self.read_operation(operation_id)?;
+        if operation.operation_type != crate::operation::OperationType::Install {
+            return Err(StoreError::InvalidOperation(
+                "只有 install 操作可以 resume".into(),
+            ));
+        }
+        let component = operation
+            .component
+            .clone()
+            .ok_or_else(|| StoreError::InvalidOperation("install 操作缺少 component".into()))?;
+        let mut request = InstallRequest::new(component).reusing_staging(operation_id);
+        if let Some(consumer_id) = operation.consumer_id {
+            request.consumer_id = Some(consumer_id);
+        }
+        self.install(request, observer)
+    }
+
+    pub fn cancel(&self, operation_id: &str) -> StoreResult<OperationJournal> {
+        let mut operation = self.read_operation(operation_id)?;
+        if !operation.can_cancel {
+            return Err(StoreError::InvalidOperation(format!(
+                "操作 {} 当前不能取消：{:?}",
+                operation_id, operation.state
+            )));
+        }
+        operation.transition(OperationState::Cancelled)?;
+        self.write_operation(&operation)?;
+        Ok(operation)
+    }
+
+    pub fn operation_status(&self, operation_id: &str) -> StoreResult<OperationJournal> {
+        self.read_operation(operation_id)
+    }
+
+    pub fn recover_operations(&self) -> StoreResult<()> {
+        install::recover_operations(self)
     }
 
     pub fn register_existing(
@@ -316,7 +392,7 @@ impl Store {
         Err(StoreError::ComponentUnavailable(component.component_key()))
     }
 
-    fn component(&self, component_ref: &ComponentRef) -> StoreResult<&CatalogComponent> {
+    pub(crate) fn component(&self, component_ref: &ComponentRef) -> StoreResult<&CatalogComponent> {
         self.catalog
             .find_component(component_ref)
             .ok_or_else(|| StoreError::UnknownComponent(component_ref.component_id.clone()))
@@ -374,7 +450,7 @@ impl Store {
         }
     }
 
-    fn entry_path(&self, entry: &ManifestEntry) -> StoreResult<PathBuf> {
+    pub(crate) fn entry_path(&self, entry: &ManifestEntry) -> StoreResult<PathBuf> {
         match entry.installation {
             InstallationKind::Managed => {
                 let relative = entry.relative_path.as_deref().ok_or_else(|| {
@@ -392,7 +468,7 @@ impl Store {
         }
     }
 
-    fn read_manifest(&self) -> StoreResult<StoreManifest> {
+    pub(crate) fn read_manifest(&self) -> StoreResult<StoreManifest> {
         let path = self.manifest_path();
         if !path.is_file() {
             return Ok(StoreManifest::empty());
@@ -404,7 +480,7 @@ impl Store {
         Ok(manifest)
     }
 
-    fn with_manifest<T>(
+    pub(crate) fn with_manifest<T>(
         &self,
         operation: impl FnOnce(&mut StoreManifest) -> StoreResult<T>,
     ) -> StoreResult<T> {
@@ -439,13 +515,13 @@ impl Store {
 }
 
 #[derive(Clone, Debug)]
-struct Assessment {
-    status: AssessmentStatus,
-    details: Vec<String>,
+pub(crate) struct Assessment {
+    pub(crate) status: AssessmentStatus,
+    pub(crate) details: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum AssessmentStatus {
+pub(crate) enum AssessmentStatus {
     Verified,
     Unverified,
     Failed,
@@ -474,7 +550,10 @@ impl From<AssessmentStatus> for VerificationStatus {
     }
 }
 
-fn assess_component(component: &CatalogComponent, path: &Path) -> StoreResult<Assessment> {
+pub(crate) fn assess_component(
+    component: &CatalogComponent,
+    path: &Path,
+) -> StoreResult<Assessment> {
     if !path.exists() {
         return Ok(Assessment {
             status: AssessmentStatus::Unverified,
@@ -708,7 +787,7 @@ fn component_artifact_hash(component: &CatalogComponent) -> StoreResult<String> 
         })
 }
 
-fn add_consumer(consumers: &mut Vec<String>, consumer_id: &str) {
+pub(crate) fn add_consumer(consumers: &mut Vec<String>, consumer_id: &str) {
     if !consumers.iter().any(|item| item == consumer_id) {
         consumers.push(consumer_id.to_owned());
         consumers.sort();

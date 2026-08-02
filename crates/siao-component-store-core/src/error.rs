@@ -14,6 +14,16 @@ pub enum StoreError {
     InvalidManifest(String),
     #[error("操作日志无效：{0}")]
     InvalidOperation(String),
+    #[error("托管安装失败：{0}")]
+    InvalidInstall(String),
+    #[error("组件下载失败：{0}")]
+    Download(String),
+    #[error("组件归档无效：{0}")]
+    InvalidArchive(String),
+    #[error("操作已暂停：{0}")]
+    OperationPaused(String),
+    #[error("操作已取消：{0}")]
+    OperationCancelled(String),
     #[error("组件目录位置配置无效：{0}")]
     InvalidLocation(String),
     #[error("未知组件：{0}")]

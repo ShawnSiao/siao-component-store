@@ -1,12 +1,17 @@
 pub mod catalog;
 mod error;
 mod hash;
+pub mod install;
 pub mod location;
 pub mod manifest;
 pub mod operation;
 pub mod store;
 
 pub use error::{StoreError, StoreResult};
+pub use install::{
+    DownloadProvider, DownloadRequest, HttpDownloadProvider, InstallRequest, InstallResult,
+    ProgressEvent, SourcePolicy,
+};
 pub use operation::{OPERATION_SCHEMA_VERSION, OperationJournal, OperationState, OperationType};
 pub use store::{
     ComponentState, ComponentStatus, ResolvedComponent, Store, StoreConfig, VerificationReport,
@@ -14,17 +19,24 @@ pub use store::{
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::BTreeMap, fs, path::Path};
+    use std::{
+        collections::BTreeMap,
+        fs,
+        io::{Cursor, Write},
+        path::Path,
+    };
 
     use tempfile::tempdir;
 
     use crate::{
+        StoreError, StoreResult,
         catalog::{
             Artifact, ArtifactKind, CATALOG_SCHEMA_VERSION, CatalogComponent, CatalogDocument,
             ComponentKind, ComponentRequirement, Distribution, DistributionKind, FileEntry,
             LEGACY_CATALOG_SCHEMA_VERSION, License, PROTOCOL_VERSION, Source,
         },
         hash::file_manifest_sha256,
+        install::{DownloadProvider, DownloadRequest, InstallRequest, SourcePolicy},
         location::{LocationConfig, read_config, write_config},
         manifest::StoreManifest,
         operation::{OperationJournal, OperationState},
@@ -181,7 +193,7 @@ mod tests {
                         kind: DistributionKind::File,
                         url: "https://example.com/fixture.bin".into(),
                         download_size_bytes: bytes.len() as u64,
-                        download_sha256: file_hash(b"downloaded fixture"),
+                        download_sha256: file_hash(bytes),
                     }),
                 },
                 licenses: vec![License {
@@ -196,6 +208,152 @@ mod tests {
                 metadata: serde_json::Map::new(),
             }],
             requirements: Vec::new(),
+        }
+    }
+
+    fn zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let cursor = Cursor::new(Vec::new());
+        let mut archive = zip::ZipWriter::new(cursor);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        for (path, bytes) in entries {
+            archive.start_file(*path, options).unwrap();
+            archive.write_all(bytes).unwrap();
+        }
+        archive.finish().unwrap().into_inner()
+    }
+
+    fn v2_directory_catalog(archive_bytes: &[u8]) -> CatalogDocument {
+        let files = vec![
+            FileEntry {
+                path: "bin/first.dll".into(),
+                size_bytes: 5,
+                sha256: file_hash(b"first"),
+            },
+            FileEntry {
+                path: "bin/second.dll".into(),
+                size_bytes: 6,
+                sha256: file_hash(b"second"),
+            },
+        ];
+        CatalogDocument {
+            schema_url: None,
+            schema_version: CATALOG_SCHEMA_VERSION,
+            protocol_version: PROTOCOL_VERSION,
+            catalog_id: "fixture.archive.v2".into(),
+            consumer_id: None,
+            base_catalog_id: None,
+            components: vec![CatalogComponent {
+                component_id: "fixture-archive".into(),
+                name: "Archive fixture".into(),
+                description: None,
+                version: "1".into(),
+                kind: ComponentKind::Runtime,
+                variant: variant(&[("platform", "windows")]),
+                source: Source {
+                    url: "https://example.com/source".into(),
+                    revision: None,
+                    contract: None,
+                },
+                artifact: Artifact {
+                    kind: ArtifactKind::Directory,
+                    url: None,
+                    size_bytes: 0,
+                    installed_size_bytes: Some(11),
+                    sha256: None,
+                    file_manifest_sha256: Some(file_manifest_sha256(&files)),
+                    files,
+                    distribution: Some(Distribution {
+                        kind: DistributionKind::Archive,
+                        url: "https://example.com/fixture.zip".into(),
+                        download_size_bytes: archive_bytes.len() as u64,
+                        download_sha256: file_hash(archive_bytes),
+                    }),
+                },
+                licenses: vec![License {
+                    spdx: "MIT".into(),
+                    name: None,
+                    notice_file: None,
+                }],
+                capabilities: vec!["runtime".into()],
+                entrypoints: [("first".into(), "bin/first.dll".into())]
+                    .into_iter()
+                    .collect(),
+                metadata: serde_json::Map::new(),
+            }],
+            requirements: Vec::new(),
+        }
+    }
+
+    struct FixtureDownloadProvider {
+        bytes: Vec<u8>,
+        fail_after: Option<usize>,
+        pause_operation: Option<(Store, String)>,
+    }
+
+    impl FixtureDownloadProvider {
+        fn complete(bytes: &[u8]) -> Self {
+            Self {
+                bytes: bytes.to_vec(),
+                fail_after: None,
+                pause_operation: None,
+            }
+        }
+
+        fn failing_after(bytes: &[u8], limit: usize) -> Self {
+            Self {
+                bytes: bytes.to_vec(),
+                fail_after: Some(limit),
+                pause_operation: None,
+            }
+        }
+
+        fn pausing_on_first_chunk(bytes: &[u8], store: Store, operation_id: &str) -> Self {
+            Self {
+                bytes: bytes.to_vec(),
+                fail_after: None,
+                pause_operation: Some((store, operation_id.into())),
+            }
+        }
+    }
+
+    impl DownloadProvider for FixtureDownloadProvider {
+        fn download(
+            &self,
+            request: &DownloadRequest,
+            destination: &Path,
+            resume_from: u64,
+            progress: &mut dyn FnMut(u64) -> StoreResult<()>,
+        ) -> StoreResult<()> {
+            assert_eq!(request.expected_size, self.bytes.len() as u64);
+            assert_eq!(request.expected_sha256, file_hash(&self.bytes));
+            let offset = usize::try_from(resume_from)
+                .map_err(|_| StoreError::Download("fixture offset overflow".into()))?;
+            if offset > self.bytes.len() {
+                return Err(StoreError::Download(
+                    "fixture offset exceeds content".into(),
+                ));
+            }
+            let mut file = if offset == 0 {
+                fs::File::create(destination)?
+            } else {
+                fs::OpenOptions::new().append(true).open(destination)?
+            };
+            let end = self
+                .fail_after
+                .map(|limit| (offset + limit).min(self.bytes.len()))
+                .unwrap_or(self.bytes.len());
+            if end > offset {
+                file.write_all(&self.bytes[offset..end])?;
+                if let Some((store, operation_id)) = &self.pause_operation {
+                    store.pause(operation_id)?;
+                }
+                progress(end as u64)?;
+            }
+            if end < self.bytes.len() {
+                return Err(StoreError::Download("fixture interrupted".into()));
+            }
+            Ok(())
         }
     }
 
@@ -419,5 +577,183 @@ mod tests {
         let manifest: StoreManifest =
             serde_json::from_slice(&fs::read(store.manifest_path()).unwrap()).unwrap();
         assert!(manifest.entries.is_empty());
+    }
+
+    #[test]
+    fn installs_a_catalog_file_atomically_and_reuses_verified_package() {
+        let temp = tempdir().unwrap();
+        let bytes = b"managed payload";
+        let catalog = v2_file_catalog(bytes);
+        let store =
+            Store::open(StoreConfig::new(temp.path().join("root"), catalog.clone())).unwrap();
+        let component = catalog.components[0].component_ref();
+        let provider = FixtureDownloadProvider::complete(bytes);
+        let result = store
+            .install_with_provider(
+                InstallRequest::new(component.clone()).with_consumer("fixture-consumer"),
+                &provider,
+                None,
+            )
+            .unwrap();
+
+        assert!(!result.reused_existing);
+        assert!(result.payload_path.is_file());
+        assert_eq!(fs::read(&result.payload_path).unwrap(), bytes);
+        let status = store.list_components().unwrap().remove(0);
+        assert_eq!(status.state, ComponentState::Verified);
+        assert_eq!(status.consumers, vec!["fixture-consumer"]);
+
+        let second = store
+            .install_with_provider(InstallRequest::new(component), &provider, None)
+            .unwrap();
+        assert!(second.reused_existing);
+        assert!(second.operation_id.is_none());
+        assert_eq!(store.list_recoverable_operations().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn installs_and_verifies_a_zip_payload_without_allowing_extra_files() {
+        let archive = zip_bytes(&[("bin/first.dll", b"first"), ("bin/second.dll", b"second")]);
+        let catalog = v2_directory_catalog(&archive);
+        let temp = tempdir().unwrap();
+        let store =
+            Store::open(StoreConfig::new(temp.path().join("root"), catalog.clone())).unwrap();
+        let provider = FixtureDownloadProvider::complete(&archive);
+        let result = store
+            .install_with_provider(
+                InstallRequest::new(catalog.components[0].component_ref()),
+                &provider,
+                None,
+            )
+            .unwrap();
+        assert!(result.payload_path.join("bin/first.dll").is_file());
+        assert!(result.payload_path.join("bin/second.dll").is_file());
+
+        let extra_archive = zip_bytes(&[
+            ("bin/first.dll", b"first"),
+            ("bin/second.dll", b"second"),
+            ("extra.dll", b"extra"),
+        ]);
+        let extra_catalog = v2_directory_catalog(&extra_archive);
+        let extra_store = Store::open(StoreConfig::new(
+            temp.path().join("extra-root"),
+            extra_catalog.clone(),
+        ))
+        .unwrap();
+        let error = extra_store
+            .install_with_provider(
+                InstallRequest::new(extra_catalog.components[0].component_ref()),
+                &FixtureDownloadProvider::complete(&extra_archive),
+                None,
+            )
+            .unwrap_err();
+        assert!(matches!(error, StoreError::InvalidArchive(_)));
+        assert!(
+            extra_store
+                .list_components()
+                .unwrap()
+                .into_iter()
+                .all(|status| status.state == ComponentState::NotInstalled)
+        );
+    }
+
+    #[test]
+    fn rejects_archive_path_traversal_and_catalog_url_override() {
+        let archive = zip_bytes(&[("../escape.dll", b"escape")]);
+        let catalog = v2_directory_catalog(&archive);
+        let temp = tempdir().unwrap();
+        let store =
+            Store::open(StoreConfig::new(temp.path().join("root"), catalog.clone())).unwrap();
+        let error = store
+            .install_with_provider(
+                InstallRequest::new(catalog.components[0].component_ref()),
+                &FixtureDownloadProvider::complete(&archive),
+                None,
+            )
+            .unwrap_err();
+        assert!(matches!(error, StoreError::InvalidArchive(_)));
+
+        let mut request = InstallRequest::new(catalog.components[0].component_ref());
+        request.source_policy = SourcePolicy::Url("https://untrusted.example/file.zip".into());
+        let error = store
+            .install_with_provider(request, &FixtureDownloadProvider::complete(&archive), None)
+            .unwrap_err();
+        assert!(matches!(error, StoreError::InvalidInstall(_)));
+    }
+
+    #[test]
+    fn resumes_a_partial_download_without_polluting_manifest() {
+        let temp = tempdir().unwrap();
+        let bytes = b"resumable payload";
+        let catalog = v2_file_catalog(bytes);
+        let store =
+            Store::open(StoreConfig::new(temp.path().join("root"), catalog.clone())).unwrap();
+        let component = catalog.components[0].component_ref();
+        let operation_id = "resume-install-1";
+        let mut request = InstallRequest::new(component.clone());
+        request.operation_id = Some(operation_id.into());
+        let error = store
+            .install_with_provider(
+                request,
+                &FixtureDownloadProvider::failing_after(bytes, 4),
+                None,
+            )
+            .unwrap_err();
+        assert!(matches!(error, StoreError::Download(_)));
+        assert_eq!(
+            store.operation_status(operation_id).unwrap().state,
+            OperationState::Recoverable
+        );
+        assert!(store.read_manifest().unwrap().entries.is_empty());
+
+        let result = store
+            .install_with_provider(
+                InstallRequest::new(component).reusing_staging(operation_id),
+                &FixtureDownloadProvider::complete(bytes),
+                None,
+            )
+            .unwrap();
+        assert!(result.payload_path.is_file());
+        assert_eq!(
+            store.operation_status(operation_id).unwrap().state,
+            OperationState::Completed
+        );
+    }
+
+    #[test]
+    fn pause_and_resume_leave_partial_download_in_staging() {
+        let temp = tempdir().unwrap();
+        let bytes = b"pause payload";
+        let catalog = v2_file_catalog(bytes);
+        let store =
+            Store::open(StoreConfig::new(temp.path().join("root"), catalog.clone())).unwrap();
+        let component = catalog.components[0].component_ref();
+        let operation_id = "pause-install-1";
+        let mut request = InstallRequest::new(component.clone());
+        request.operation_id = Some(operation_id.into());
+        let error = store
+            .install_with_provider(
+                request,
+                &FixtureDownloadProvider::pausing_on_first_chunk(
+                    bytes,
+                    store.clone(),
+                    operation_id,
+                ),
+                None,
+            )
+            .unwrap_err();
+        assert!(matches!(error, StoreError::OperationPaused(_)));
+        assert_eq!(
+            store.operation_status(operation_id).unwrap().state,
+            OperationState::Paused
+        );
+        let result = store
+            .install_with_provider(
+                InstallRequest::new(component).reusing_staging(operation_id),
+                &FixtureDownloadProvider::complete(bytes),
+                None,
+            )
+            .unwrap();
+        assert!(result.payload_path.is_file());
     }
 }
