@@ -19,7 +19,9 @@ use crate::{
     lease::{DEFAULT_LEASE_TTL_MS, Lease, RemoveResult},
     location::{config_path, default_root, read_config, replace_file_atomic},
     manifest::{InstallationKind, ManifestEntry, StoreManifest, VerificationStatus},
-    migration::{MigrationProgressEvent, MigrationRequest, MigrationResult},
+    migration::{
+        MigrationCleanupResult, MigrationProgressEvent, MigrationRequest, MigrationResult,
+    },
     operation::{OperationJournal, OperationState, validate_operation_id},
 };
 
@@ -288,6 +290,14 @@ impl Store {
         crate::migration::recover_migrations(self)
     }
 
+    pub fn resume_migration(
+        &self,
+        operation_id: &str,
+        observer: Option<&mut dyn FnMut(MigrationProgressEvent)>,
+    ) -> StoreResult<MigrationResult> {
+        crate::migration::resume(self, operation_id, observer)
+    }
+
     pub fn acquire(&self, consumer_id: &str, component_ref: &ComponentRef) -> StoreResult<Lease> {
         self.acquire_with_ttl(consumer_id, component_ref, DEFAULT_LEASE_TTL_MS)
     }
@@ -343,6 +353,13 @@ impl Store {
         observer: Option<&mut dyn FnMut(MigrationProgressEvent)>,
     ) -> StoreResult<MigrationResult> {
         crate::migration::migrate(self, request, observer)
+    }
+
+    pub fn cleanup_migration_source(
+        &self,
+        operation_id: &str,
+    ) -> StoreResult<MigrationCleanupResult> {
+        crate::migration::cleanup_source(self, operation_id)
     }
 
     pub fn register_existing(

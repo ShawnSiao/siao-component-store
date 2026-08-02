@@ -13,13 +13,15 @@ use crate::{
     catalog::ComponentRef,
     error::{StoreError, StoreResult},
     location::{LocationConfig, config_path, read_config, replace_file_atomic, write_config},
-    manifest::InstallationKind,
+    manifest::{InstallationKind, StoreManifest},
     operation::{OperationJournal, OperationState, OperationType},
     store::{AssessmentStatus, PACKAGES_DIR, Store, StoreConfig, assess_component},
 };
 
 const OPERATIONS_DIR: &str = "operations";
 const LOCKS_DIR: &str = "locks";
+const LEASES_DIR: &str = "leases";
+const STAGING_DIR: &str = "staging";
 const MIGRATION_LOCK_FILE: &str = "migration.lock";
 const MANIFEST_FILE: &str = "store-manifest.json";
 const OPERATION_COUNTER_START: u64 = 1;
@@ -77,6 +79,14 @@ pub struct MigrationResult {
     pub location_config_path: PathBuf,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MigrationCleanupResult {
+    pub operation_id: String,
+    pub source_root: PathBuf,
+    pub target_root: PathBuf,
+    pub removed: bool,
+}
+
 pub(crate) fn migrate(
     store: &Store,
     request: MigrationRequest,
@@ -120,12 +130,15 @@ pub(crate) fn migrate(
     persist_progress(&operation, &source_root, &target_root, None, &mut observer);
 
     if let Err(error) = execute_migration(
-        store,
-        &manifest,
-        &mut operation,
-        &source_root,
-        &target_root,
-        &location_config_path,
+        MigrationExecution {
+            store,
+            manifest: &manifest,
+            operation: &mut operation,
+            source_root: &source_root,
+            target_root: &target_root,
+            location_config_path: &location_config_path,
+            resume: false,
+        },
         &mut observer,
     ) {
         mark_target_operation_recoverable(
@@ -146,6 +159,142 @@ pub(crate) fn migrate(
         source_root,
         target_root,
         location_config_path,
+    })
+}
+
+pub(crate) fn resume(
+    store: &Store,
+    operation_id: &str,
+    observer: Option<&mut dyn FnMut(MigrationProgressEvent)>,
+) -> StoreResult<MigrationResult> {
+    let mut operation = store.read_operation(operation_id)?;
+    validate_resumable_migration(&operation)?;
+    let source_root = migration_root(&operation, true)?;
+    let target_root = migration_root(&operation, false)?;
+    if !paths_equal(store.root(), &source_root)? {
+        return Err(StoreError::InvalidOperation(
+            "resume_migration 必须从 migration 的 sourceRoot 调用".into(),
+        ));
+    }
+    validate_migration_paths(&source_root, &target_root)?;
+    let location_config_path = migration_config_path(&operation)?;
+    let migration_lock = acquire_migration_lock(&source_root)?;
+    operation = store.read_operation(operation_id)?;
+    validate_resumable_migration(&operation)?;
+    reject_other_operations_for_resume(store, operation_id)?;
+    let manifest = store.read_manifest()?;
+    let config_points_to_target = config_points_to_target(&location_config_path, &target_root)?;
+    if config_points_to_target && migration_target_is_valid(store, &source_root, &target_root) {
+        complete_migration_journals(store, &operation, &source_root, &target_root)?;
+        drop(migration_lock);
+        return Ok(MigrationResult {
+            operation_id: operation.operation_id,
+            source_root,
+            target_root,
+            location_config_path,
+        });
+    }
+    if operation.total_bytes.is_none() {
+        let total_bytes = managed_payload_size(store, &manifest)?;
+        operation.total_bytes = (total_bytes > 0).then_some(total_bytes);
+    }
+
+    let mut observer = observer;
+    if let Err(error) = execute_migration(
+        MigrationExecution {
+            store,
+            manifest: &manifest,
+            operation: &mut operation,
+            source_root: &source_root,
+            target_root: &target_root,
+            location_config_path: &location_config_path,
+            resume: true,
+        },
+        &mut observer,
+    ) {
+        mark_target_operation_recoverable(
+            &target_root,
+            &operation.operation_id,
+            "migration-resume-failed",
+            error.to_string(),
+        );
+        operation.mark_recoverable("migration-resume-failed", error.to_string());
+        let _ = store.write_operation(&operation);
+        persist_progress(&operation, &source_root, &target_root, None, &mut observer);
+        drop(migration_lock);
+        return Err(error);
+    }
+    drop(migration_lock);
+    Ok(MigrationResult {
+        operation_id: operation.operation_id,
+        source_root,
+        target_root,
+        location_config_path,
+    })
+}
+
+pub(crate) fn cleanup_source(
+    store: &Store,
+    operation_id: &str,
+) -> StoreResult<MigrationCleanupResult> {
+    let operation = store.read_operation(operation_id)?;
+    validate_completed_migration(&operation)?;
+    let source_root = migration_root(&operation, true)?;
+    let target_root = migration_root(&operation, false)?;
+    validate_migration_paths(&source_root, &target_root)?;
+    if !paths_equal(store.root(), &target_root)? {
+        return Err(StoreError::InvalidOperation(
+            "cleanup_migration_source 必须从 migration 的 targetRoot 调用".into(),
+        ));
+    }
+    let location_config_path = migration_config_path(&operation)?;
+    if !config_points_to_target(&location_config_path, &target_root)? {
+        return Err(StoreError::InvalidLocation(
+            "location config 尚未指向 migration targetRoot，不能清理旧 root".into(),
+        ));
+    }
+
+    let source_exists = source_root.exists();
+    if source_exists {
+        let metadata = fs::symlink_metadata(&source_root)?;
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            return Err(StoreError::InvalidLocation(format!(
+                "migration sourceRoot 不是普通目录：{}",
+                source_root.display()
+            )));
+        }
+    }
+    let target_lock = acquire_migration_lock(&target_root)?;
+    let source_lock = if source_exists {
+        Some(acquire_migration_lock(&source_root)?)
+    } else {
+        None
+    };
+    reject_operations_for_cleanup(store, operation_id)?;
+    let target_manifest = store.read_manifest()?;
+    verify_managed_packages(store, &target_manifest)?;
+
+    if source_exists {
+        let source_store = Store::open_existing(StoreConfig::new(
+            source_root.clone(),
+            store.catalog().clone(),
+        ))?;
+        reject_operations_for_cleanup(&source_store, operation_id)?;
+        let source_manifest = source_store.read_manifest()?;
+        verify_managed_packages(&source_store, &source_manifest)?;
+        verify_cleanup_state(&source_manifest, &target_manifest)?;
+    }
+
+    drop(source_lock);
+    drop(target_lock);
+    if source_exists {
+        fs::remove_dir_all(&source_root)?;
+    }
+    Ok(MigrationCleanupResult {
+        operation_id: operation_id.to_owned(),
+        source_root,
+        target_root,
+        removed: source_exists,
     })
 }
 
@@ -192,6 +341,9 @@ fn recover_migration(store: &Store, operation: &OperationJournal) -> StoreResult
     let target_valid = migration_target_is_valid(store, &source_root, &target_root);
 
     if config_points_to_target && target_valid {
+        if target_operation.is_none() {
+            target_operation = Some(operation.clone());
+        }
         complete_recovered_operation(&mut source_operation)?;
         complete_recovered_operation(&mut target_operation)?;
     } else {
@@ -266,23 +418,249 @@ fn mark_recoverable_operation(operation: &mut Option<OperationJournal>, code: &s
     }
 }
 
-fn execute_migration(
+fn validate_resumable_migration(operation: &OperationJournal) -> StoreResult<()> {
+    if operation.operation_type != OperationType::Migration {
+        return Err(StoreError::InvalidOperation(
+            "只有 migration 操作可以 resume_migration".into(),
+        ));
+    }
+    if operation.state != OperationState::Recoverable || !operation.can_resume {
+        return Err(StoreError::InvalidOperation(format!(
+            "migration 操作当前不能 resume：{:?}",
+            operation.state
+        )));
+    }
+    Ok(())
+}
+
+fn validate_completed_migration(operation: &OperationJournal) -> StoreResult<()> {
+    if operation.operation_type != OperationType::Migration {
+        return Err(StoreError::InvalidOperation(
+            "只有 migration 操作可以清理旧 root".into(),
+        ));
+    }
+    if operation.state != OperationState::Completed || operation.can_resume || operation.can_cancel
+    {
+        return Err(StoreError::InvalidOperation(
+            "只有已完成且不可恢复的 migration 才能清理旧 root".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn migration_root(operation: &OperationJournal, source: bool) -> StoreResult<PathBuf> {
+    let field = if source { "sourceRoot" } else { "targetRoot" };
+    let value = if source {
+        operation.source_root.as_deref()
+    } else {
+        operation.target_root.as_deref()
+    }
+    .ok_or_else(|| StoreError::InvalidOperation(format!("migration 缺少 {}", field)))?;
+    let path = PathBuf::from(value);
+    if !path.is_absolute() {
+        return Err(StoreError::InvalidOperation(format!(
+            "migration {} 必须是绝对路径",
+            field
+        )));
+    }
+    Ok(path)
+}
+
+fn migration_config_path(operation: &OperationJournal) -> StoreResult<PathBuf> {
+    let path = operation
+        .location_config_path
+        .as_deref()
+        .map(PathBuf::from)
+        .unwrap_or(config_path()?);
+    if !path.is_absolute() {
+        return Err(StoreError::InvalidLocation(format!(
+            "location config 路径必须是绝对路径：{}",
+            path.display()
+        )));
+    }
+    Ok(path)
+}
+
+fn config_points_to_target(config_path: &Path, target_root: &Path) -> StoreResult<bool> {
+    Ok(read_config(config_path)?
+        .map(|config| paths_equal(Path::new(&config.root_path), target_root))
+        .transpose()?
+        .unwrap_or(false))
+}
+
+fn complete_migration_journals(
     store: &Store,
-    manifest: &crate::manifest::StoreManifest,
-    operation: &mut OperationJournal,
+    operation: &OperationJournal,
     source_root: &Path,
     target_root: &Path,
-    location_config_path: &Path,
+) -> StoreResult<()> {
+    let source_path = store.operation_path(&operation.operation_id)?;
+    let mut source_operation = store.read_operation(&operation.operation_id)?;
+    if source_operation.operation_type != OperationType::Migration {
+        return Err(StoreError::InvalidOperation(
+            "source operation 不是 migration".into(),
+        ));
+    }
+    let target_path = target_root
+        .join(OPERATIONS_DIR)
+        .join(format!("{}.json", operation.operation_id));
+    let mut target_operation =
+        read_operation_if_present(&target_path)?.unwrap_or_else(|| source_operation.clone());
+    ensure_migration_operation_matches(&target_operation, &source_operation)?;
+    ensure_migration_operation_roots(&source_operation, source_root, target_root)?;
+    ensure_migration_operation_roots(&target_operation, source_root, target_root)?;
+    source_operation = completed_operation(source_operation)?;
+    target_operation = completed_operation(target_operation)?;
+    source_operation.write_atomic(source_path)?;
+    target_operation.write_atomic(target_path)?;
+    Ok(())
+}
+
+fn completed_operation(mut operation: OperationJournal) -> StoreResult<OperationJournal> {
+    if operation.is_terminal() {
+        return Ok(operation);
+    }
+    operation.state = OperationState::Committing;
+    operation.can_resume = false;
+    operation.can_cancel = false;
+    operation.transition(OperationState::Completed)?;
+    Ok(operation)
+}
+
+fn ensure_migration_operation_matches(
+    actual: &OperationJournal,
+    expected: &OperationJournal,
+) -> StoreResult<()> {
+    if actual.operation_id != expected.operation_id
+        || actual.operation_type != OperationType::Migration
+        || actual.source_root != expected.source_root
+        || actual.target_root != expected.target_root
+    {
+        return Err(StoreError::InvalidOperation(
+            "target operation 与 source migration 不匹配".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn ensure_migration_operation_roots(
+    operation: &OperationJournal,
+    source_root: &Path,
+    target_root: &Path,
+) -> StoreResult<()> {
+    let actual_source = migration_root(operation, true)?;
+    let actual_target = migration_root(operation, false)?;
+    if !paths_equal(&actual_source, source_root)? || !paths_equal(&actual_target, target_root)? {
+        return Err(StoreError::InvalidOperation(
+            "migration operation 的 sourceRoot 或 targetRoot 不匹配".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn persist_migration_operation(
+    store: &Store,
+    target_root: &Path,
+    operation: &OperationJournal,
+) -> StoreResult<()> {
+    store.write_operation(operation)?;
+    operation.write_atomic(
+        target_root
+            .join(OPERATIONS_DIR)
+            .join(format!("{}.json", operation.operation_id)),
+    )?;
+    Ok(())
+}
+
+fn reject_other_operations_for_resume(store: &Store, operation_id: &str) -> StoreResult<()> {
+    for operation in store.list_operations()? {
+        if operation.operation_id == operation_id {
+            continue;
+        }
+        if !operation.is_terminal() {
+            return Err(StoreError::InvalidOperation(format!(
+                "存在其他未完成操作，不能恢复迁移：{}",
+                operation.operation_id
+            )));
+        }
+    }
+    if has_active_managed_leases_if_present(store)? {
+        return Err(StoreError::InvalidOperation(
+            "存在活动租约，不能恢复 Store 根目录迁移".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn reject_operations_for_cleanup(store: &Store, operation_id: &str) -> StoreResult<()> {
+    for operation in store.list_operations()? {
+        if !operation.is_terminal() {
+            return Err(StoreError::InvalidOperation(format!(
+                "存在未完成操作，不能清理迁移 root：{}",
+                operation.operation_id
+            )));
+        }
+        if operation.operation_id == operation_id
+            && (operation.operation_type != OperationType::Migration
+                || operation.state != OperationState::Completed)
+        {
+            return Err(StoreError::InvalidOperation(
+                "迁移清理 operation 状态无效".into(),
+            ));
+        }
+    }
+    if has_active_managed_leases_if_present(store)? {
+        return Err(StoreError::InvalidOperation(
+            "存在活动租约，不能清理迁移 root".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn has_active_managed_leases_if_present(store: &Store) -> StoreResult<bool> {
+    if store.root().join(LEASES_DIR).is_dir() {
+        crate::lifecycle::has_active_managed_leases(store)
+    } else {
+        Ok(false)
+    }
+}
+
+struct MigrationExecution<'a> {
+    store: &'a Store,
+    manifest: &'a StoreManifest,
+    operation: &'a mut OperationJournal,
+    source_root: &'a Path,
+    target_root: &'a Path,
+    location_config_path: &'a Path,
+    resume: bool,
+}
+
+fn execute_migration(
+    context: MigrationExecution<'_>,
     observer: &mut Option<&mut dyn FnMut(MigrationProgressEvent)>,
 ) -> StoreResult<()> {
+    let MigrationExecution {
+        store,
+        manifest,
+        operation,
+        source_root,
+        target_root,
+        location_config_path,
+        resume,
+    } = context;
+    if resume {
+        prepare_resume_target_root(target_root, operation, manifest)?;
+    } else {
+        prepare_target_root(target_root)?;
+    }
+    persist_migration_operation(store, target_root, operation)?;
     operation.transition(OperationState::Preparing)?;
-    store.write_operation(operation)?;
+    persist_migration_operation(store, target_root, operation)?;
     persist_progress(operation, source_root, target_root, None, observer);
-    prepare_target_root(target_root)?;
     let target_operations = target_root.join(OPERATIONS_DIR);
     fs::create_dir_all(&target_operations)?;
     operation.transition(OperationState::Extracting)?;
-    store.write_operation(operation)?;
+    persist_migration_operation(store, target_root, operation)?;
     persist_progress(
         operation,
         source_root,
@@ -290,11 +668,11 @@ fn execute_migration(
         Some(target_root),
         observer,
     );
-    copy_managed_packages(store, manifest, target_root, operation, observer)?;
+    copy_managed_packages(store, manifest, target_root, operation, resume, observer)?;
     write_manifest_copy(target_root, manifest)?;
     operation.transition(OperationState::VerifyingPayload)?;
-    store.write_operation(operation)?;
-    let target_store = Store::open(StoreConfig::new(
+    persist_migration_operation(store, target_root, operation)?;
+    let target_store = Store::open_existing(StoreConfig::new(
         target_root.to_path_buf(),
         store.catalog().clone(),
     ))?;
@@ -307,8 +685,7 @@ fn execute_migration(
         observer,
     );
     operation.transition(OperationState::Committing)?;
-    store.write_operation(operation)?;
-    operation.write_atomic(target_operations.join(format!("{}.json", operation.operation_id)))?;
+    persist_migration_operation(store, target_root, operation)?;
     persist_progress(
         operation,
         source_root,
@@ -321,8 +698,7 @@ fn execute_migration(
         &LocationConfig::new(target_root.to_string_lossy()),
     )?;
     operation.transition(OperationState::Completed)?;
-    store.write_operation(operation)?;
-    operation.write_atomic(target_operations.join(format!("{}.json", operation.operation_id)))?;
+    persist_migration_operation(store, target_root, operation)?;
     persist_progress(
         operation,
         source_root,
@@ -338,6 +714,7 @@ fn copy_managed_packages(
     manifest: &crate::manifest::StoreManifest,
     target_root: &Path,
     operation: &mut OperationJournal,
+    resume: bool,
     observer: &mut Option<&mut dyn FnMut(MigrationProgressEvent)>,
 ) -> StoreResult<()> {
     let mut copied_packages = HashSet::new();
@@ -369,6 +746,9 @@ fn copy_managed_packages(
             .join(PACKAGES_DIR)
             .join(&entry.component_id)
             .join(package_id);
+        if resume && target_package.exists() {
+            remove_resume_package(&target_package)?;
+        }
         copy_tree(&source_package, &target_package)?;
         processed = processed.saturating_add(directory_size(&source_package)?);
         operation.processed_bytes = Some(processed.min(operation.total_bytes.unwrap_or(processed)));
@@ -393,6 +773,44 @@ fn verify_target_store(
             "迁移后的 manifest 与 source 不一致".into(),
         ));
     }
+    verify_managed_packages(target_store, &target_manifest)
+}
+
+fn verify_cleanup_state(
+    source_manifest: &StoreManifest,
+    target_manifest: &StoreManifest,
+) -> StoreResult<()> {
+    for source_entry in source_manifest
+        .entries
+        .iter()
+        .filter(|entry| entry.installation == InstallationKind::Managed)
+    {
+        let matches = target_manifest.entries.iter().any(|target_entry| {
+            target_entry.installation == InstallationKind::Managed
+                && target_entry.component_id == source_entry.component_id
+                && target_entry.version == source_entry.version
+                && target_entry.variant == source_entry.variant
+                && target_entry.artifact_sha256 == source_entry.artifact_sha256
+                && target_entry.file_manifest_sha256 == source_entry.file_manifest_sha256
+                && target_entry.distribution_sha256 == source_entry.distribution_sha256
+                && target_entry.installed_size_bytes == source_entry.installed_size_bytes
+                && target_entry.package_id == source_entry.package_id
+                && target_entry.relative_path == source_entry.relative_path
+        });
+        if !matches {
+            return Err(StoreError::InvalidManifest(format!(
+                "迁移后的 target 缺少 source managed entry：{}",
+                StoreManifest::key(source_entry)
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn verify_managed_packages(
+    target_store: &Store,
+    target_manifest: &StoreManifest,
+) -> StoreResult<()> {
     for entry in &target_manifest.entries {
         if entry.installation != InstallationKind::Managed {
             continue;
@@ -418,9 +836,165 @@ fn prepare_target_root(target_root: &Path) -> StoreResult<()> {
     if !target_root.exists() {
         fs::create_dir_all(target_root)?;
     }
-    for directory in [PACKAGES_DIR, "staging", OPERATIONS_DIR, LOCKS_DIR] {
+    for directory in [
+        PACKAGES_DIR,
+        STAGING_DIR,
+        OPERATIONS_DIR,
+        LOCKS_DIR,
+        LEASES_DIR,
+    ] {
         fs::create_dir_all(target_root.join(directory))?;
     }
+    Ok(())
+}
+
+fn prepare_resume_target_root(
+    target_root: &Path,
+    operation: &OperationJournal,
+    source_manifest: &StoreManifest,
+) -> StoreResult<()> {
+    if target_root.exists() && !target_root.is_dir() {
+        return Err(StoreError::InvalidLocation(format!(
+            "迁移恢复目标必须是目录：{}",
+            target_root.display()
+        )));
+    }
+    if !target_root.exists() {
+        fs::create_dir_all(target_root)?;
+    }
+    let allowed = [
+        PACKAGES_DIR,
+        STAGING_DIR,
+        OPERATIONS_DIR,
+        LOCKS_DIR,
+        LEASES_DIR,
+        MANIFEST_FILE,
+        "store-manifest.json.part",
+    ];
+    for entry in fs::read_dir(target_root)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !allowed.iter().any(|allowed_name| *allowed_name == name) {
+            return Err(StoreError::InvalidLocation(format!(
+                "迁移恢复目标包含未知内容：{}",
+                entry.path().display()
+            )));
+        }
+    }
+    for directory in [
+        PACKAGES_DIR,
+        STAGING_DIR,
+        OPERATIONS_DIR,
+        LOCKS_DIR,
+        LEASES_DIR,
+    ] {
+        fs::create_dir_all(target_root.join(directory))?;
+    }
+    if target_root.join(MANIFEST_FILE).is_file() {
+        let existing: StoreManifest =
+            serde_json::from_slice(&fs::read(target_root.join(MANIFEST_FILE))?)?;
+        existing.validate()?;
+        if existing != *source_manifest {
+            return Err(StoreError::InvalidLocation(
+                "迁移恢复目标已有不匹配的 store manifest".into(),
+            ));
+        }
+    }
+    let operation_path = target_root
+        .join(OPERATIONS_DIR)
+        .join(format!("{}.json", operation.operation_id));
+    let partial_operation_path = operation_path.with_extension("json.part");
+    if partial_operation_path.exists() {
+        fs::remove_file(partial_operation_path)?;
+    }
+    for entry in fs::read_dir(target_root.join(OPERATIONS_DIR))? {
+        let entry = entry?;
+        let path = entry.path();
+        if path == operation_path {
+            let existing = OperationJournal::read(&path)?;
+            ensure_migration_operation_matches(&existing, operation)?;
+        } else {
+            return Err(StoreError::InvalidLocation(format!(
+                "迁移恢复目标包含其他 operation：{}",
+                path.display()
+            )));
+        }
+    }
+    reject_non_empty_directory(&target_root.join(STAGING_DIR), STAGING_DIR)?;
+    reject_non_empty_directory(&target_root.join(LEASES_DIR), LEASES_DIR)?;
+    validate_resume_packages(target_root.join(PACKAGES_DIR), source_manifest)?;
+    Ok(())
+}
+
+fn validate_resume_packages(
+    packages_root: PathBuf,
+    source_manifest: &StoreManifest,
+) -> StoreResult<()> {
+    let expected = source_manifest
+        .entries
+        .iter()
+        .filter(|entry| entry.installation == InstallationKind::Managed)
+        .filter_map(|entry| {
+            entry
+                .package_id
+                .as_ref()
+                .map(|package_id| format!("{}/{}", entry.component_id, package_id))
+        })
+        .collect::<HashSet<_>>();
+    for component_entry in fs::read_dir(&packages_root)? {
+        let component_entry = component_entry?;
+        let metadata = fs::symlink_metadata(component_entry.path())?;
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            return Err(StoreError::InvalidLocation(format!(
+                "迁移恢复 packages 包含不支持的项：{}",
+                component_entry.path().display()
+            )));
+        }
+        for package_entry in fs::read_dir(component_entry.path())? {
+            let package_entry = package_entry?;
+            let metadata = fs::symlink_metadata(package_entry.path())?;
+            if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                return Err(StoreError::InvalidLocation(format!(
+                    "迁移恢复 package 包含不支持的项：{}",
+                    package_entry.path().display()
+                )));
+            }
+            let key = format!(
+                "{}/{}",
+                component_entry.file_name().to_string_lossy(),
+                package_entry.file_name().to_string_lossy()
+            );
+            if !expected.contains(&key) {
+                return Err(StoreError::InvalidLocation(format!(
+                    "迁移恢复目标包含未知 package：{}",
+                    package_entry.path().display()
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn reject_non_empty_directory(path: &Path, name: &str) -> StoreResult<()> {
+    if let Some(entry) = fs::read_dir(path)?.next() {
+        return Err(StoreError::InvalidLocation(format!(
+            "迁移恢复目标 {} 目录必须为空：{}",
+            name,
+            entry?.path().display()
+        )));
+    }
+    Ok(())
+}
+
+fn remove_resume_package(path: &Path) -> StoreResult<()> {
+    let metadata = fs::symlink_metadata(path)?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(StoreError::InvalidLocation(format!(
+            "迁移恢复 package 不是普通目录：{}",
+            path.display()
+        )));
+    }
+    fs::remove_dir_all(path)?;
     Ok(())
 }
 

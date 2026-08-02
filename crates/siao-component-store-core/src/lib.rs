@@ -16,7 +16,9 @@ pub use install::{
     ProgressEvent, SourcePolicy,
 };
 pub use lease::{DEFAULT_LEASE_TTL_MS, Lease, RemoveResult};
-pub use migration::{MigrationProgressEvent, MigrationRequest, MigrationResult};
+pub use migration::{
+    MigrationCleanupResult, MigrationProgressEvent, MigrationRequest, MigrationResult,
+};
 pub use operation::{OPERATION_SCHEMA_VERSION, OperationJournal, OperationState, OperationType};
 pub use store::{
     ComponentState, ComponentStatus, ResolvedComponent, Store, StoreConfig, VerificationReport,
@@ -942,6 +944,108 @@ mod tests {
     }
 
     #[test]
+    fn resumes_a_recoverable_migration_with_the_same_operation_id() {
+        let temp = tempdir().unwrap();
+        let bytes = b"migration resume";
+        let catalog = v2_file_catalog(bytes);
+        let source_root = temp.path().join("source-root");
+        let target_root = temp.path().join("target-root");
+        let config_parent = temp.path().join("config-parent");
+        fs::write(&config_parent, b"not a directory").unwrap();
+        let config_path = config_parent.join("location.json");
+        let store = Store::open(StoreConfig::new(&source_root, catalog.clone())).unwrap();
+        let component = catalog.components[0].component_ref();
+        store
+            .install_with_provider(
+                InstallRequest::new(component.clone()),
+                &FixtureDownloadProvider::complete(bytes),
+                None,
+            )
+            .unwrap();
+
+        assert!(
+            store
+                .migrate_root(
+                    MigrationRequest::new(&target_root)
+                        .with_location_config_path(&config_path)
+                        .with_operation_id("migration-resume"),
+                    None,
+                )
+                .is_err()
+        );
+        assert_eq!(
+            store.operation_status("migration-resume").unwrap().state,
+            OperationState::Recoverable
+        );
+        assert!(target_root.join("packages").join("fixture-v2").is_dir());
+
+        fs::remove_file(&config_parent).unwrap();
+        fs::create_dir_all(&config_parent).unwrap();
+        let result = store.resume_migration("migration-resume", None).unwrap();
+        assert_eq!(result.target_root, target_root);
+        assert_eq!(
+            read_config(&config_path).unwrap().unwrap().root_path,
+            target_root.to_string_lossy()
+        );
+        assert_eq!(
+            store.operation_status("migration-resume").unwrap().state,
+            OperationState::Completed
+        );
+        let target_operation =
+            OperationJournal::read(target_root.join("operations").join("migration-resume.json"))
+                .unwrap();
+        assert_eq!(target_operation.state, OperationState::Completed);
+        let migrated = Store::open(StoreConfig::new(&target_root, catalog)).unwrap();
+        assert!(migrated.resolve(&component_requirement(&component)).is_ok());
+    }
+
+    #[test]
+    fn migration_resume_rejects_unknown_target_content() {
+        let temp = tempdir().unwrap();
+        let bytes = b"migration resume guard";
+        let catalog = v2_file_catalog(bytes);
+        let source_root = temp.path().join("source-root");
+        let target_root = temp.path().join("target-root");
+        let config_parent = temp.path().join("config-parent");
+        fs::write(&config_parent, b"not a directory").unwrap();
+        let config_path = config_parent.join("location.json");
+        let store = Store::open(StoreConfig::new(&source_root, catalog.clone())).unwrap();
+        let component = catalog.components[0].component_ref();
+        store
+            .install_with_provider(
+                InstallRequest::new(component.clone()),
+                &FixtureDownloadProvider::complete(bytes),
+                None,
+            )
+            .unwrap();
+        assert!(
+            store
+                .migrate_root(
+                    MigrationRequest::new(&target_root)
+                        .with_location_config_path(&config_path)
+                        .with_operation_id("migration-resume-guard"),
+                    None,
+                )
+                .is_err()
+        );
+        fs::write(target_root.join("unexpected.txt"), b"conflict").unwrap();
+        fs::remove_file(&config_parent).unwrap();
+        fs::create_dir_all(&config_parent).unwrap();
+        assert!(matches!(
+            store.resume_migration("migration-resume-guard", None),
+            Err(StoreError::InvalidLocation(_))
+        ));
+        assert_eq!(
+            store
+                .operation_status("migration-resume-guard")
+                .unwrap()
+                .state,
+            OperationState::Recoverable
+        );
+        assert!(store.resolve(&component_requirement(&component)).is_ok());
+    }
+
+    #[test]
     fn migration_recovery_completes_both_journals_after_location_switch() {
         let temp = tempdir().unwrap();
         let bytes = b"migration recovery";
@@ -997,6 +1101,53 @@ mod tests {
                 .state,
             OperationState::Completed
         );
+    }
+
+    #[test]
+    fn cleanup_migration_source_is_guarded_and_idempotent() {
+        let temp = tempdir().unwrap();
+        let bytes = b"migration cleanup";
+        let catalog = v2_file_catalog(bytes);
+        let source_root = temp.path().join("source-root");
+        let target_root = temp.path().join("target-root");
+        let location_path = temp.path().join("location.json");
+        let store = Store::open(StoreConfig::new(&source_root, catalog.clone())).unwrap();
+        let component = catalog.components[0].component_ref();
+        store
+            .install_with_provider(
+                InstallRequest::new(component.clone()),
+                &FixtureDownloadProvider::complete(bytes),
+                None,
+            )
+            .unwrap();
+        store
+            .migrate_root(
+                MigrationRequest::new(&target_root)
+                    .with_location_config_path(&location_path)
+                    .with_operation_id("migration-cleanup"),
+                None,
+            )
+            .unwrap();
+        let migrated = Store::open(StoreConfig::new(&target_root, catalog)).unwrap();
+        let lease = migrated.acquire("cleanup-test", &component).unwrap();
+        assert!(matches!(
+            migrated.cleanup_migration_source("migration-cleanup"),
+            Err(StoreError::InvalidOperation(_))
+        ));
+        assert!(source_root.is_dir());
+        migrated.release(&lease.lease_id).unwrap();
+
+        let first = migrated
+            .cleanup_migration_source("migration-cleanup")
+            .unwrap();
+        assert!(first.removed);
+        assert!(!source_root.exists());
+        assert!(migrated.resolve(&component_requirement(&component)).is_ok());
+        let second = migrated
+            .cleanup_migration_source("migration-cleanup")
+            .unwrap();
+        assert!(!second.removed);
+        assert_eq!(second.source_root, source_root);
     }
 
     #[test]
