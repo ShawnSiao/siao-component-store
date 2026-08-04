@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
-    fs::{self, OpenOptions},
+    fs::{self, File, OpenOptions},
+    io,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -17,7 +18,10 @@ use crate::{
     hash::{file_manifest_sha256, sha256_file},
     install::{self, DownloadProvider, InstallRequest, InstallResult, ProgressEvent},
     lease::{DEFAULT_LEASE_TTL_MS, Lease, RemoveResult},
-    location::{config_path, default_root, read_config, replace_file_atomic},
+    location::{
+        acquire_location_lock, config_path, default_root, paths_equal, read_config,
+        replace_file_atomic,
+    },
     manifest::{InstallationKind, ManifestEntry, StoreManifest, VerificationStatus},
     migration::{
         MigrationCleanupResult, MigrationProgressEvent, MigrationRequest, MigrationResult,
@@ -36,6 +40,7 @@ const MANIFEST_LOCK_FILE: &str = "store-manifest.lock";
 pub struct StoreConfig {
     pub root: PathBuf,
     pub catalog: CatalogDocument,
+    pub location_config_path: Option<PathBuf>,
 }
 
 impl StoreConfig {
@@ -43,7 +48,13 @@ impl StoreConfig {
         Self {
             root: root.into(),
             catalog,
+            location_config_path: None,
         }
+    }
+
+    pub fn with_location_config_path(mut self, path: impl Into<PathBuf>) -> Self {
+        self.location_config_path = Some(path.into());
+        self
     }
 }
 
@@ -51,6 +62,55 @@ impl StoreConfig {
 pub struct Store {
     root: PathBuf,
     catalog: CatalogDocument,
+    location_config_path: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallationRecord {
+    pub component_id: String,
+    pub version: String,
+    pub variant: BTreeMap<String, String>,
+    pub identity_hash: String,
+    pub installation: InstallationKind,
+    pub path: String,
+    pub consumers: Vec<String>,
+    pub verification_status: VerificationStatus,
+    pub registered_at_ms: Option<u64>,
+    pub last_verified_at_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ResolveRequest {
+    pub requirement: ComponentRequirement,
+    pub consumer_id: String,
+    pub ttl_ms: u64,
+}
+
+impl ResolveRequest {
+    pub fn new(requirement: ComponentRequirement, consumer_id: impl Into<String>) -> Self {
+        Self {
+            requirement,
+            consumer_id: consumer_id.into(),
+            ttl_ms: DEFAULT_LEASE_TTL_MS,
+        }
+    }
+
+    pub fn with_ttl(mut self, ttl_ms: u64) -> Self {
+        self.ttl_ms = ttl_ms;
+        self
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct LeasedComponent {
+    pub component_id: String,
+    pub version: String,
+    pub variant: BTreeMap<String, String>,
+    pub identity_hash: String,
+    pub root_path: PathBuf,
+    pub entrypoints: BTreeMap<String, PathBuf>,
+    pub lease: Lease,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -114,6 +174,7 @@ impl Store {
         let store = Self {
             root: config.root,
             catalog: config.catalog,
+            location_config_path: config.location_config_path,
         };
         store.with_manifest(|_| Ok(()))?;
         store.recover_operations()?;
@@ -136,19 +197,20 @@ impl Store {
         let store = Self {
             root: config.root,
             catalog: config.catalog,
+            location_config_path: config.location_config_path,
         };
         store.read_manifest()?;
         Ok(store)
     }
 
     pub fn open_default(catalog: CatalogDocument) -> StoreResult<Self> {
-        let root = if let Some(config_path) = config_path()?.to_str() {
-            read_config(config_path)?.map(|config| PathBuf::from(config.root_path))
-        } else {
-            None
-        }
-        .unwrap_or(default_root()?);
-        Self::open(StoreConfig::new(root, catalog))
+        let location_config_path = config_path()?;
+        let location_lock = acquire_location_lock(&location_config_path)?;
+        let root = read_config(&location_config_path)?
+            .map(|config| PathBuf::from(config.root_path))
+            .unwrap_or(default_root()?);
+        drop(location_lock);
+        Self::open(StoreConfig::new(root, catalog).with_location_config_path(location_config_path))
     }
 
     pub fn root(&self) -> &Path {
@@ -163,6 +225,41 @@ impl Store {
         self.root.join(MANIFEST_FILE)
     }
 
+    pub fn location_config_path(&self) -> Option<&Path> {
+        self.location_config_path.as_deref()
+    }
+
+    pub fn list_installations(&self) -> StoreResult<Vec<InstallationRecord>> {
+        let manifest = self.read_manifest()?;
+        let mut records = Vec::with_capacity(manifest.entries.len());
+        for entry in &manifest.entries {
+            let component_ref = ComponentRef {
+                component_id: entry.component_id.clone(),
+                version: entry.version.clone(),
+                variant: entry.variant.clone(),
+            };
+            let identity_hash = self
+                .catalog
+                .find_component(&component_ref)
+                .map(|component| component.identity_hash())
+                .transpose()?
+                .unwrap_or_else(|| entry.package_id.clone().unwrap_or_default());
+            records.push(InstallationRecord {
+                component_id: entry.component_id.clone(),
+                version: entry.version.clone(),
+                variant: entry.variant.clone(),
+                identity_hash,
+                installation: entry.installation.clone(),
+                path: self.entry_path(entry)?.to_string_lossy().into_owned(),
+                consumers: entry.consumers.clone(),
+                verification_status: entry.verification_status.clone(),
+                registered_at_ms: entry.registered_at_ms,
+                last_verified_at_ms: entry.last_verified_at_ms,
+            });
+        }
+        Ok(records)
+    }
+
     pub fn operation_path(&self, operation_id: &str) -> StoreResult<PathBuf> {
         validate_operation_id(operation_id)?;
         Ok(self
@@ -172,6 +269,7 @@ impl Store {
     }
 
     pub fn write_operation(&self, operation: &OperationJournal) -> StoreResult<()> {
+        self.ensure_current_location()?;
         let path = self.operation_path(&operation.operation_id)?;
         operation.write_atomic(path)
     }
@@ -188,7 +286,14 @@ impl Store {
             if path.extension().and_then(|value| value.to_str()) != Some("json") {
                 continue;
             }
-            operations.push(OperationJournal::read(path)?);
+            match OperationJournal::read(&path) {
+                Ok(operation) => operations.push(operation),
+                Err(StoreError::ForeignOrIncompatibleOperation(_)) => {
+                    // Keep newer/foreign journals untouched. Explicit status
+                    // or resume calls surface the structured incompatibility.
+                }
+                Err(error) => return Err(error),
+            }
         }
         operations.sort_by(|left, right| left.operation_id.cmp(&right.operation_id));
         Ok(operations)
@@ -227,11 +332,21 @@ impl Store {
         provider: &dyn DownloadProvider,
         observer: Option<&mut dyn FnMut(ProgressEvent)>,
     ) -> StoreResult<InstallResult> {
+        self.ensure_current_location()?;
         install::install(self, request, provider, observer)
     }
 
     pub fn pause(&self, operation_id: &str) -> StoreResult<OperationJournal> {
+        self.ensure_current_location()?;
         let mut operation = self.read_operation(operation_id)?;
+        let operation_lock = if operation.owner_process_id == Some(std::process::id()) {
+            None
+        } else {
+            Some(self.acquire_operation_owner(operation_id)?)
+        };
+        if operation_lock.is_some() {
+            operation = self.read_operation(operation_id)?;
+        }
         if operation.state != OperationState::Downloading {
             return Err(StoreError::InvalidOperation(format!(
                 "操作 {} 当前不能暂停：{:?}",
@@ -240,6 +355,7 @@ impl Store {
         }
         operation.transition(OperationState::Paused)?;
         self.write_operation(&operation)?;
+        drop(operation_lock);
         Ok(operation)
     }
 
@@ -248,7 +364,9 @@ impl Store {
         operation_id: &str,
         observer: Option<&mut dyn FnMut(ProgressEvent)>,
     ) -> StoreResult<InstallResult> {
+        self.ensure_current_location()?;
         let operation = self.read_operation(operation_id)?;
+        self.ensure_operation_compatible(&operation)?;
         if operation.operation_type != crate::operation::OperationType::Install {
             return Err(StoreError::InvalidOperation(
                 "只有 install 操作可以 resume".into(),
@@ -266,7 +384,16 @@ impl Store {
     }
 
     pub fn cancel(&self, operation_id: &str) -> StoreResult<OperationJournal> {
+        self.ensure_current_location()?;
         let mut operation = self.read_operation(operation_id)?;
+        let operation_lock = if operation.owner_process_id == Some(std::process::id()) {
+            None
+        } else {
+            Some(self.acquire_operation_owner(operation_id)?)
+        };
+        if operation_lock.is_some() {
+            operation = self.read_operation(operation_id)?;
+        }
         if !operation.can_cancel {
             return Err(StoreError::InvalidOperation(format!(
                 "操作 {} 当前不能取消：{:?}",
@@ -275,6 +402,7 @@ impl Store {
         }
         operation.transition(OperationState::Cancelled)?;
         self.write_operation(&operation)?;
+        drop(operation_lock);
         Ok(operation)
     }
 
@@ -308,7 +436,13 @@ impl Store {
         component_ref: &ComponentRef,
         ttl_ms: u64,
     ) -> StoreResult<Lease> {
+        self.ensure_current_location()?;
         crate::lifecycle::acquire(self, consumer_id, component_ref, ttl_ms)
+    }
+
+    pub fn resolve_and_acquire(&self, request: ResolveRequest) -> StoreResult<LeasedComponent> {
+        self.ensure_current_location()?;
+        crate::lifecycle::resolve_and_acquire(self, request)
     }
 
     pub fn heartbeat(&self, lease_id: &str) -> StoreResult<Lease> {
@@ -324,6 +458,7 @@ impl Store {
         consumer_id: &str,
         component_ref: &ComponentRef,
     ) -> StoreResult<usize> {
+        self.ensure_current_location()?;
         crate::lifecycle::release_consumer(self, consumer_id, component_ref)
     }
 
@@ -336,6 +471,7 @@ impl Store {
     }
 
     pub fn remove_if_unused(&self, component_ref: &ComponentRef) -> StoreResult<RemoveResult> {
+        self.ensure_current_location()?;
         crate::lifecycle::remove_if_unused(self, component_ref)
     }
 
@@ -344,6 +480,7 @@ impl Store {
         component_ref: &ComponentRef,
         path: impl AsRef<Path>,
     ) -> StoreResult<bool> {
+        self.ensure_current_location()?;
         crate::lifecycle::unregister_external(self, component_ref, path)
     }
 
@@ -352,6 +489,7 @@ impl Store {
         request: MigrationRequest,
         observer: Option<&mut dyn FnMut(MigrationProgressEvent)>,
     ) -> StoreResult<MigrationResult> {
+        self.ensure_current_location()?;
         crate::migration::migrate(self, request, observer)
     }
 
@@ -359,7 +497,74 @@ impl Store {
         &self,
         operation_id: &str,
     ) -> StoreResult<MigrationCleanupResult> {
+        self.ensure_current_location()?;
         crate::migration::cleanup_source(self, operation_id)
+    }
+
+    pub fn register_existing_for_consumer(
+        &self,
+        component_ref: &ComponentRef,
+        path: impl AsRef<Path>,
+        consumer_id: &str,
+    ) -> StoreResult<ComponentStatus> {
+        self.ensure_current_location()?;
+        validate_consumer_id(consumer_id)?;
+        let component = self.component(component_ref)?.clone();
+        let path = path.as_ref();
+        if !path.exists() {
+            return Err(StoreError::PathNotFound(path.to_path_buf()));
+        }
+        let canonical_path = path.canonicalize()?;
+        let assessment = assess_component(&component, &canonical_path)?;
+        if assessment.status != AssessmentStatus::Verified {
+            return Err(StoreError::ComponentUnavailable(format!(
+                "{} 未通过 external 校验：{}",
+                component.component_key(),
+                assessment.details.join("；")
+            )));
+        }
+        let identity_hash = component.identity_hash()?;
+        let identity_lock = crate::lifecycle::acquire_identity_lock(self, &identity_hash)?;
+        let external_path = canonical_path.to_string_lossy().into_owned();
+        let result = self.with_manifest(|manifest| {
+            for entry in manifest.entries.iter_mut().filter(|entry| {
+                entry.component_id == component_ref.component_id
+                    && entry.version == component_ref.version
+                    && entry.variant == component_ref.variant
+            }) {
+                entry.consumers.retain(|consumer| consumer != consumer_id);
+            }
+            if let Some(entry) = manifest.find_mut(component_ref, &external_path) {
+                entry.verification_status = VerificationStatus::Verified;
+                entry.last_verified_at_ms = Some(now_ms());
+                add_consumer(&mut entry.consumers, consumer_id);
+            } else {
+                manifest.entries.push(ManifestEntry {
+                    component_id: component_ref.component_id.clone(),
+                    version: component_ref.version.clone(),
+                    variant: component_ref.variant.clone(),
+                    artifact_sha256: component_artifact_hash(&component)?,
+                    file_manifest_sha256: component.artifact.file_manifest_sha256.clone(),
+                    distribution_sha256: component
+                        .artifact
+                        .distribution
+                        .as_ref()
+                        .map(|distribution| distribution.download_sha256.clone()),
+                    installed_size_bytes: Some(component.artifact.installed_size()?),
+                    package_id: None,
+                    installation: InstallationKind::External,
+                    relative_path: None,
+                    external_path: Some(external_path),
+                    verification_status: VerificationStatus::Verified,
+                    consumers: vec![consumer_id.to_owned()],
+                    registered_at_ms: Some(now_ms()),
+                    last_verified_at_ms: Some(now_ms()),
+                });
+            }
+            Ok(self.status_for_component(&component, manifest))
+        });
+        drop(identity_lock);
+        result
     }
 
     pub fn register_existing(
@@ -368,8 +573,9 @@ impl Store {
         path: impl AsRef<Path>,
         consumer_id: Option<&str>,
     ) -> StoreResult<ComponentStatus> {
+        self.ensure_current_location()?;
         if let Some(consumer_id) = consumer_id {
-            validate_consumer_id(consumer_id)?;
+            return self.register_existing_for_consumer(component_ref, path, consumer_id);
         }
         let component = self.component(component_ref)?;
         let path = path.as_ref();
@@ -494,10 +700,118 @@ impl Store {
         Err(StoreError::ComponentUnavailable(component.component_key()))
     }
 
+    pub(crate) fn resolved_entry_for(
+        &self,
+        component_ref: &ComponentRef,
+        entry: &ManifestEntry,
+    ) -> StoreResult<ResolvedComponent> {
+        let component = self.component(component_ref)?;
+        let root_path = self.entry_path(entry)?;
+        let entrypoints = resolve_entrypoints(component, &root_path)?;
+        Ok(ResolvedComponent {
+            component_id: component.component_id.clone(),
+            version: component.version.clone(),
+            variant: component.variant.clone(),
+            artifact_sha256: component_artifact_hash(component)?,
+            root_path,
+            entrypoints,
+        })
+    }
+
     pub(crate) fn component(&self, component_ref: &ComponentRef) -> StoreResult<&CatalogComponent> {
         self.catalog
             .find_component(component_ref)
             .ok_or_else(|| StoreError::UnknownComponent(component_ref.component_id.clone()))
+    }
+
+    pub(crate) fn operation_lock_path(&self, operation_id: &str) -> StoreResult<PathBuf> {
+        validate_operation_id(operation_id)?;
+        Ok(self
+            .root
+            .join(LOCKS_DIR)
+            .join(format!("operation-{}.lock", operation_id)))
+    }
+
+    pub(crate) fn acquire_operation_owner(&self, operation_id: &str) -> StoreResult<File> {
+        let path = self.operation_lock_path(operation_id)?;
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(path)?;
+        lock.try_lock_exclusive().map_err(|error| {
+            if error.kind() == io::ErrorKind::WouldBlock {
+                StoreError::OperationOwned(operation_id.to_owned())
+            } else {
+                StoreError::FileSystem(error)
+            }
+        })?;
+        Ok(lock)
+    }
+
+    pub(crate) fn ensure_operation_compatible(
+        &self,
+        operation: &OperationJournal,
+    ) -> StoreResult<()> {
+        if operation.schema_version != crate::operation::OPERATION_SCHEMA_VERSION {
+            return Err(StoreError::ForeignOrIncompatibleOperation(format!(
+                "operation schemaVersion {} 不属于当前 core",
+                operation.schema_version
+            )));
+        }
+        if operation.protocol_version != crate::catalog::PROTOCOL_VERSION {
+            return Err(StoreError::ForeignOrIncompatibleOperation(
+                "operation protocolVersion 不匹配".into(),
+            ));
+        }
+        let Some(catalog_id) = operation.catalog_id.as_deref() else {
+            return Err(StoreError::ForeignOrIncompatibleOperation(
+                "operation 缺少 catalogId".into(),
+            ));
+        };
+        if catalog_id != self.catalog.catalog_id {
+            return Err(StoreError::ForeignOrIncompatibleOperation(format!(
+                "catalogId {} 与当前 {} 不匹配",
+                catalog_id, self.catalog.catalog_id
+            )));
+        }
+        let Some(component) = &operation.component else {
+            return Ok(());
+        };
+        let Some(identity_hash) = operation.component_identity_hash.as_deref() else {
+            return Err(StoreError::ForeignOrIncompatibleOperation(
+                "operation 缺少 componentIdentityHash".into(),
+            ));
+        };
+        let current = self.component(component)?.identity_hash()?;
+        if current != identity_hash {
+            return Err(StoreError::ForeignOrIncompatibleOperation(format!(
+                "组件 {} 的 identity hash 不匹配",
+                component.component_id
+            )));
+        }
+        Ok(())
+    }
+
+    fn ensure_current_location(&self) -> StoreResult<()> {
+        let Some(config_path) = self.location_config_path.as_deref() else {
+            return Ok(());
+        };
+        let location_lock = acquire_location_lock(config_path)?;
+        let current_root = read_config(config_path)?
+            .map(|config| PathBuf::from(config.root_path))
+            .unwrap_or(default_root()?);
+        let matches = paths_equal(&self.root, &current_root)?;
+        drop(location_lock);
+        if matches {
+            Ok(())
+        } else {
+            Err(StoreError::StaleStoreRoot {
+                opened_root: self.root.clone(),
+                current_root,
+            })
+        }
     }
 
     fn status_for_component(
@@ -586,6 +900,7 @@ impl Store {
         &self,
         operation: impl FnOnce(&mut StoreManifest) -> StoreResult<T>,
     ) -> StoreResult<T> {
+        self.ensure_current_location()?;
         let lock_path = self.root.join(LOCKS_DIR).join(MANIFEST_LOCK_FILE);
         let lock = OpenOptions::new()
             .create(true)
@@ -838,7 +1153,7 @@ fn normalize_relative_path(path: &str) -> String {
     path.replace('\\', "/")
 }
 
-fn resolve_entrypoints(
+pub(crate) fn resolve_entrypoints(
     component: &CatalogComponent,
     base: &Path,
 ) -> StoreResult<BTreeMap<String, PathBuf>> {

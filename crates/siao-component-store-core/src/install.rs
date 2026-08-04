@@ -275,6 +275,27 @@ pub(crate) fn install(
     if let Some(existing) =
         find_verified_managed_entry(store, &component, &identity_hash, &existing_manifest)?
     {
+        if let Some(consumer_id) = request.consumer_id.as_deref() {
+            store.with_manifest(|manifest| {
+                for entry in manifest.entries.iter_mut().filter(|entry| {
+                    entry.component_id == component.component_id
+                        && entry.version == component.version
+                        && entry.variant == component.variant
+                }) {
+                    entry.consumers.retain(|consumer| consumer != consumer_id);
+                }
+                if let Some(entry) = manifest.entries.iter_mut().find(|entry| {
+                    entry.installation == InstallationKind::Managed
+                        && entry.package_id.as_deref() == Some(identity_hash.as_str())
+                        && entry.component_id == component.component_id
+                        && entry.version == component.version
+                        && entry.variant == component.variant
+                }) {
+                    add_consumer(&mut entry.consumers, consumer_id);
+                }
+                Ok(())
+            })?;
+        }
         drop(identity_lock);
         return Ok(InstallResult {
             operation_id: None,
@@ -285,8 +306,16 @@ pub(crate) fn install(
         });
     }
 
+    let operation_id = request
+        .operation_id
+        .clone()
+        .unwrap_or_else(generate_operation_id);
+    let operation_lock = store.acquire_operation_owner(&operation_id)?;
+    let mut request = request;
+    request.operation_id = Some(operation_id);
     let (mut operation, staging_root, reused_operation) =
         prepare_operation(store, &request, &component)?;
+    store.ensure_operation_compatible(&operation)?;
     let mut observer = observer;
     persist_progress(store, &operation, None, &mut observer)?;
     let download_path = staging_root.join(DOWNLOAD_PART_FILE);
@@ -351,6 +380,7 @@ pub(crate) fn install(
                 StoreError::OperationPaused(_) | StoreError::OperationCancelled(_) => {
                     let latest = store.read_operation(&operation.operation_id)?;
                     emit_progress(&latest, None, &mut observer);
+                    drop(operation_lock);
                     drop(identity_lock);
                     return Err(error);
                 }
@@ -358,6 +388,7 @@ pub(crate) fn install(
                     operation.mark_recoverable("download-failed", other.to_string());
                     store.write_operation(&operation)?;
                     emit_progress(&operation, None, &mut observer);
+                    drop(operation_lock);
                     drop(identity_lock);
                     return Err(other);
                 }
@@ -515,6 +546,7 @@ pub(crate) fn install(
         operation.mark_recoverable("manifest-commit-failed", error.to_string());
         store.write_operation(&operation)?;
         emit_progress(&operation, Some(&payload_path), &mut observer);
+        drop(operation_lock);
         drop(identity_lock);
         return Err(error);
     }
@@ -524,6 +556,7 @@ pub(crate) fn install(
     if staging_root.exists() {
         fs::remove_dir_all(&staging_root)?;
     }
+    drop(operation_lock);
     drop(identity_lock);
     Ok(InstallResult {
         operation_id: Some(operation.operation_id),
@@ -536,8 +569,16 @@ pub(crate) fn install(
 
 pub(crate) fn recover_operations(store: &Store) -> StoreResult<()> {
     for mut operation in store.list_operations()? {
+        let Ok(operation_lock) = store.acquire_operation_owner(&operation.operation_id) else {
+            continue;
+        };
+        if store.ensure_operation_compatible(&operation).is_err() {
+            drop(operation_lock);
+            continue;
+        }
         if operation.state == OperationState::Completed {
             cleanup_staging_path(store, operation.staging_path.as_deref().map(Path::new))?;
+            drop(operation_lock);
             continue;
         }
         if operation.operation_type != OperationType::Install
@@ -546,9 +587,11 @@ pub(crate) fn recover_operations(store: &Store) -> StoreResult<()> {
                 OperationState::Committing | OperationState::Recoverable
             )
         {
+            drop(operation_lock);
             continue;
         }
         let Some(component_ref) = operation.component.clone() else {
+            drop(operation_lock);
             continue;
         };
         let component = store.component(&component_ref)?.clone();
@@ -566,6 +609,7 @@ pub(crate) fn recover_operations(store: &Store) -> StoreResult<()> {
         ensure_staging_path(store, &operation.operation_id, &staging_root)?;
         let has_candidate = package_target.exists() || staging_root.join("package").is_dir();
         if !has_candidate {
+            drop(operation_lock);
             continue;
         }
         if !package_target.exists() && staging_root.join("package").is_dir() {
@@ -587,6 +631,7 @@ pub(crate) fn recover_operations(store: &Store) -> StoreResult<()> {
         if assess_component(&component, &payload_path)?.status != AssessmentStatus::Verified {
             operation.mark_recoverable("commit-recovery-needed", "未发现可安全提交的 package");
             store.write_operation(&operation)?;
+            drop(operation_lock);
             continue;
         }
         let artifact_sha256 = component_artifact_hash(&component)?;
@@ -611,19 +656,13 @@ pub(crate) fn recover_operations(store: &Store) -> StoreResult<()> {
         operation.transition(OperationState::Completed)?;
         store.write_operation(&operation)?;
         cleanup_staging_path(store, Some(&staging_root))?;
+        drop(operation_lock);
     }
     Ok(())
 }
 
 pub(crate) fn component_identity_hash(component: &CatalogComponent) -> StoreResult<String> {
-    let artifact_hash = component_artifact_hash(component)?;
-    let payload = format!(
-        "{}\n{}\n{}",
-        component.component_key(),
-        artifact_hash,
-        component.artifact.installed_size()?
-    );
-    Ok(crate::hash::sha256_bytes(payload.as_bytes()))
+    component.identity_hash()
 }
 
 fn prepare_operation(
@@ -679,8 +718,23 @@ fn prepare_operation(
         staging_root.clone(),
         request.consumer_id.clone(),
     )?;
+    let mut operation = operation;
+    decorate_operation(store, &mut operation, component)?;
     store.write_operation(&operation)?;
     Ok((operation, staging_root, false))
+}
+
+fn decorate_operation(
+    store: &Store,
+    operation: &mut OperationJournal,
+    component: &CatalogComponent,
+) -> StoreResult<()> {
+    operation.catalog_id = Some(store.catalog().catalog_id.clone());
+    operation.catalog_digest = Some(store.catalog().digest()?);
+    operation.component_identity_hash = Some(component.identity_hash()?);
+    operation.owner_id = Some(format!("pid-{}", std::process::id()));
+    operation.owner_process_id = Some(std::process::id());
+    operation.validate()
 }
 
 fn acquire_identity_lock(store: &Store, identity_hash: &str) -> StoreResult<File> {

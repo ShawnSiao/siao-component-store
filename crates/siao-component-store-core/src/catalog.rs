@@ -239,6 +239,14 @@ impl CatalogDocument {
         })
     }
 
+    /// Returns the digest of the canonical JSON representation used in
+    /// operation provenance.  The digest is deliberately calculated from
+    /// the parsed document so equivalent JSON formatting does not change it.
+    pub fn digest(&self) -> StoreResult<String> {
+        let encoded = serde_json::to_vec(self)?;
+        Ok(crate::hash::sha256_bytes(&encoded))
+    }
+
     pub fn validate_requirements_against(&self, common: &CatalogDocument) -> StoreResult<()> {
         self.validate()?;
         common.validate()?;
@@ -280,6 +288,31 @@ impl CatalogComponent {
             version: self.version.clone(),
             variant: self.variant.clone(),
         }
+    }
+
+    /// The stable identity of an installed component.  Distribution URL and
+    /// download metadata are included through the artifact hash, while the
+    /// complete component key and installed size prevent accidental aliasing
+    /// between materially different payloads.
+    pub fn identity_hash(&self) -> StoreResult<String> {
+        let artifact_hash = self
+            .artifact
+            .sha256
+            .clone()
+            .or_else(|| self.artifact.file_manifest_sha256.clone())
+            .ok_or_else(|| {
+                StoreError::InvalidCatalog(format!(
+                    "{} 缺少 artifact.sha256 或 artifact.fileManifestSha256",
+                    self.component_key()
+                ))
+            })?;
+        let payload = format!(
+            "{}\n{}\n{}",
+            self.component_key(),
+            artifact_hash,
+            self.artifact.installed_size()?
+        );
+        Ok(crate::hash::sha256_bytes(payload.as_bytes()))
     }
 
     pub fn component_key(&self) -> String {

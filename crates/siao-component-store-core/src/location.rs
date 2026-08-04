@@ -3,6 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -12,6 +13,7 @@ use crate::{
 
 pub const LOCATION_CONFIG_FILE_NAME: &str = "component-store-location.json";
 pub const LOCATION_SCHEMA_VERSION: u32 = 1;
+pub const LOCATION_LOCK_FILE_NAME: &str = "component-store-location.lock";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -107,6 +109,45 @@ pub fn write_config(path: impl AsRef<Path>, config: &LocationConfig) -> StoreRes
     fs::write(&partial, serde_json::to_vec_pretty(config)?)?;
     replace_file_atomic(&partial, path)?;
     Ok(())
+}
+
+/// Serializes reads and the location-config cutover across all Siao products.
+pub(crate) fn acquire_location_lock(path: &Path) -> StoreResult<fs::File> {
+    let lock_path = path.with_file_name(LOCATION_LOCK_FILE_NAME);
+    if let Some(parent) = lock_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(lock_path)?;
+    lock.lock_exclusive()?;
+    Ok(lock)
+}
+
+pub(crate) fn paths_equal(left: &Path, right: &Path) -> StoreResult<bool> {
+    Ok(comparable_path(left)? == comparable_path(right)?)
+}
+
+fn comparable_path(path: &Path) -> StoreResult<PathBuf> {
+    if path.exists() {
+        return Ok(path.canonicalize()?);
+    }
+    let parent = path.parent().ok_or_else(|| {
+        StoreError::InvalidLocation(format!("无法确定路径父目录：{}", path.display()))
+    })?;
+    let parent = if parent.exists() {
+        parent.canonicalize()?
+    } else {
+        parent.to_path_buf()
+    };
+    Ok(parent.join(
+        path.file_name().ok_or_else(|| {
+            StoreError::InvalidLocation(format!("路径名称为空：{}", path.display()))
+        })?,
+    ))
 }
 
 pub(crate) fn replace_file_atomic(source: &Path, target: &Path) -> StoreResult<()> {
