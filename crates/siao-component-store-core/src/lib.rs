@@ -660,7 +660,28 @@ mod tests {
 
         assert_eq!(common.components.len(), 8);
         assert_eq!(verified_v2.schema_version, CATALOG_SCHEMA_VERSION);
-        assert_eq!(verified_v2.components.len(), 6);
+        assert_eq!(verified_v2.components.len(), 8);
+        for backend in ["cpu", "vulkan"] {
+            let runtime = verified_v2
+                .components
+                .iter()
+                .find(|component| {
+                    component.component_id == "whisper-runtime"
+                        && component.variant.get("backend").map(String::as_str) == Some(backend)
+                })
+                .unwrap();
+            assert_eq!(runtime.version, "1.9.1-siao.1");
+            assert!(runtime.capabilities.contains(&"transcription".into()));
+            assert!(runtime
+                .capabilities
+                .contains(&"vad_timeline.original_media".into()));
+            assert!(runtime.capabilities.contains(&"runtime_metadata".into()));
+            assert!(runtime
+                .metadata
+                .get("runtimeId")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|id| id == format!("siao-whisper-{backend}")));
+        }
         let ffmpeg = verified_v2
             .components
             .iter()

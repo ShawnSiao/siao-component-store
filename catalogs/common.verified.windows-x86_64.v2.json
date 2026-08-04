@@ -24,7 +24,7 @@
         "sha256": "3a48cb955d55c8821b60ccbdbbc6f61bc958f2f3d3b7ad5eaf3d83a543293a27",
         "distribution": {
           "kind": "file",
-          "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.06.09/yt-dlp.exe",
+          "url": "https://github.com/ShawnSiao/siao-components/releases/download/v1.9.1-siao.1/yt-dlp-2026.06.09-windows-x86_64.exe",
           "downloadSizeBytes": 18202192,
           "downloadSha256": "3a48cb955d55c8821b60ccbdbbc6f61bc958f2f3d3b7ad5eaf3d83a543293a27"
         }
@@ -72,7 +72,7 @@
         "sha256": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987",
         "distribution": {
           "kind": "file",
-          "url": "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v6.2.0.bin",
+          "url": "https://github.com/ShawnSiao/siao-components/releases/download/v1.9.1-siao.1/whisper-vad-6.2.0-windows-x86_64.bin",
           "downloadSizeBytes": 885098,
           "downloadSha256": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"
         }
@@ -111,7 +111,7 @@
         "sha256": "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
         "distribution": {
           "kind": "file",
-          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.bin",
+          "url": "https://github.com/ShawnSiao/siao-components/releases/download/v1.9.1-siao.1/whisper-model-tiny-1-windows-x86_64.bin",
           "downloadSizeBytes": 77691713,
           "downloadSha256": "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"
         }
@@ -150,7 +150,7 @@
         "sha256": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
         "distribution": {
           "kind": "file",
-          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin",
+          "url": "https://github.com/ShawnSiao/siao-components/releases/download/v1.9.1-siao.1/whisper-model-base-1-windows-x86_64.bin",
           "downloadSizeBytes": 147951465,
           "downloadSha256": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"
         }
@@ -189,7 +189,7 @@
         "sha256": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
         "distribution": {
           "kind": "file",
-          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.bin",
+          "url": "https://github.com/ShawnSiao/siao-components/releases/download/v1.9.1-siao.1/whisper-model-small-1-windows-x86_64.bin",
           "downloadSizeBytes": 487601967,
           "downloadSha256": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b"
         }
@@ -1345,7 +1345,7 @@
         ],
         "distribution": {
           "kind": "archive",
-          "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-07-27-14-00/ffmpeg-n8.1.2-31-g8c9502e9b0-win64-lgpl-shared-8.1.zip",
+          "url": "https://github.com/ShawnSiao/siao-components/releases/download/v1.9.1-siao.1/ffmpeg-8.1-windows-x86_64.zip",
           "downloadSizeBytes": 70510962,
           "downloadSha256": "0c434d097268f8ee61c96eab3faf048ead646f4ff38ee21027012d23f84e5c19"
         }
@@ -1368,6 +1368,276 @@
       "metadata": {
         "archiveRootPreserved": true,
         "archiveRoot": "ffmpeg-n8.1.2-31-g8c9502e9b0-win64-lgpl-shared-8.1"
+      }
+    },
+    {
+      "componentId": "whisper-runtime",
+      "name": "Siao Whisper cpu runtime",
+      "description": "Product-independent whisper.cpp runtime with original-media VAD timeline evidence.",
+      "version": "1.9.1-siao.1",
+      "kind": "runtime",
+      "variant": {
+        "platform": "windows",
+        "architecture": "x86_64",
+        "backend": "cpu"
+      },
+      "source": {
+        "url": "https://github.com/ggml-org/whisper.cpp",
+        "revision": "080bbbe85230f624f0b52127f1ae1218247989f9",
+        "contract": "runtime-metadata.json"
+      },
+      "artifact": {
+        "kind": "directory",
+        "installedSizeBytes": 9752766,
+        "fileManifestSha256": "df0e205c7f3689a2ab4a8b0086b49dbb11fc958b1f32534d58338be84d5d7419",
+        "files": [
+          {
+            "path": "ggml-base.dll",
+            "sizeBytes": 645120,
+            "sha256": "415f77381b63f66fef4f4fb75e1aefa0e4c1dec2b91e235ef2f0ff30ea6ffb93"
+          },
+          {
+            "path": "ggml-cpu-alderlake.dll",
+            "sizeBytes": 795648,
+            "sha256": "b71a49ecad8023b3e2774196560e880ab80649e45408eb12dd2c6778539f069c"
+          },
+          {
+            "path": "ggml-cpu-cannonlake.dll",
+            "sizeBytes": 839680,
+            "sha256": "ebf6a47f0a4a1ab9fff5b2c19d98b6a72709951675bb910601416e155b06cb12"
+          },
+          {
+            "path": "ggml-cpu-cascadelake.dll",
+            "sizeBytes": 837632,
+            "sha256": "df1613cc3dc4034659e2c3508d7c503de7e3d3098f49da33a13222fe7d1a116a"
+          },
+          {
+            "path": "ggml-cpu-haswell.dll",
+            "sizeBytes": 796672,
+            "sha256": "0e1ce11eafc336e3dfb8e388639bc179377b2765c98c0854a0ffb83e7f5e483e"
+          },
+          {
+            "path": "ggml-cpu-icelake.dll",
+            "sizeBytes": 837632,
+            "sha256": "ae54b81c19f11ec3940775913b2bf139b314beda75143290d85e3ffcaf110bfe"
+          },
+          {
+            "path": "ggml-cpu-sandybridge.dll",
+            "sizeBytes": 770560,
+            "sha256": "00a4a7102ab7d73ad326d4eb97d528a95fe4627e90e3b0389c08e8ce1bf8aef8"
+          },
+          {
+            "path": "ggml-cpu-skylakex.dll",
+            "sizeBytes": 839680,
+            "sha256": "6b9744984648b902b602920c1747b5a9804fc52c69c6d053aef1cbae5ad05988"
+          },
+          {
+            "path": "ggml-cpu-sse42.dll",
+            "sizeBytes": 756736,
+            "sha256": "1c65782f30c792f47642cbdcc3dffa99c2ae622a7fb96efe18898b07e8326729"
+          },
+          {
+            "path": "ggml-cpu-x64.dll",
+            "sizeBytes": 758784,
+            "sha256": "daad5f88e8c2461644def860554e3bc1cbcd009e74d35c063d1cc55790485242"
+          },
+          {
+            "path": "ggml.dll",
+            "sizeBytes": 66560,
+            "sha256": "2c3a3353faaafc6d4456dfd50ed5830eb8ad506ed6c012e698b4b109e1ce4ac9"
+          },
+          {
+            "path": "runtime-metadata.json",
+            "sizeBytes": 5394,
+            "sha256": "31df1c3a297da83024c86b1b28351e5ee1b8e494916740362163c6435562c05a"
+          },
+          {
+            "path": "vad-timeline-evidence.json",
+            "sizeBytes": 865,
+            "sha256": "7508f133dcf9977d1531b0c9698d95f2ceb6d1f41c4d6eb2172831a12a400c15"
+          },
+          {
+            "path": "whisper-cli.exe",
+            "sizeBytes": 489984,
+            "sha256": "44f3a93eab051e070e28bf5554959cc974f7c56a43c4b519d5fb578076b56737"
+          },
+          {
+            "path": "whisper.dll",
+            "sizeBytes": 1310720,
+            "sha256": "30b7cb1be543dbaeb7e5f4b1822cf3c3b74fbbd942347e323b27b2771d931dd9"
+          },
+          {
+            "path": "notices/whisper.cpp-MIT.txt",
+            "sizeBytes": 1099,
+            "sha256": "bcd8ec749126d45cb06737d0690295d73df4b6e7e194205bcf91190368f27285"
+          }
+        ],
+        "distribution": {
+          "kind": "archive",
+          "url": "https://github.com/ShawnSiao/siao-components/releases/download/v1.9.1-siao.1/siao-whisper-cpu-1.9.1-siao.1-windows-x86_64.zip",
+          "downloadSizeBytes": 3595000,
+          "downloadSha256": "9c885c2a70d2c7088ff8054db36358f3ba7b62c57a9789aa71ea3287c54f3e41"
+        }
+      },
+      "licenses": [
+        {
+          "spdx": "MIT",
+          "noticeFile": "notices/whisper.cpp-MIT.txt"
+        }
+      ],
+      "capabilities": [
+        "transcription",
+        "vad_timeline.original_media",
+        "runtime_metadata"
+      ],
+      "entrypoints": {
+        "whisper": "whisper-cli.exe"
+      },
+      "metadata": {
+        "runtimeId": "siao-whisper-cpu",
+        "releaseTag": "v1.9.1-siao.1",
+        "binaryReleaseRepository": "https://github.com/ShawnSiao/siao-components",
+        "sourceCommit": "080bbbe85230f624f0b52127f1ae1218247989f9",
+        "vadTimelineEvidence": "vad-timeline-evidence.json",
+        "formalIdentity": "1.9.1-siao.1/siao-whisper-cpu"
+      }
+    },
+    {
+      "componentId": "whisper-runtime",
+      "name": "Siao Whisper vulkan runtime",
+      "description": "Product-independent whisper.cpp runtime with original-media VAD timeline evidence.",
+      "version": "1.9.1-siao.1",
+      "kind": "runtime",
+      "variant": {
+        "platform": "windows",
+        "architecture": "x86_64",
+        "backend": "vulkan"
+      },
+      "source": {
+        "url": "https://github.com/ggml-org/whisper.cpp",
+        "revision": "080bbbe85230f624f0b52127f1ae1218247989f9",
+        "contract": "runtime-metadata.json"
+      },
+      "artifact": {
+        "kind": "directory",
+        "installedSizeBytes": 58321971,
+        "fileManifestSha256": "4e36a6b0203a70c117ee85be64450f7a082c357f50afb67e50feb1491e605f9d",
+        "files": [
+          {
+            "path": "ggml-base.dll",
+            "sizeBytes": 645120,
+            "sha256": "05aea58e82195501acacb06b0a65d8a757e487d558dbbef1dddd095fbee38bee"
+          },
+          {
+            "path": "ggml-cpu-alderlake.dll",
+            "sizeBytes": 795648,
+            "sha256": "a880fe7439782a0ff731f3dade4b26ea54716386f357228c210432308aaa0f69"
+          },
+          {
+            "path": "ggml-cpu-cannonlake.dll",
+            "sizeBytes": 839680,
+            "sha256": "19ca8d35327beb0965ea1f817eeb61a703df8d0b1576b5f9a3e94b7169b02eea"
+          },
+          {
+            "path": "ggml-cpu-cascadelake.dll",
+            "sizeBytes": 837632,
+            "sha256": "9082ac0565482288abadc982dddebb27d3f4d83064bb37869880cbb37a63e6af"
+          },
+          {
+            "path": "ggml-cpu-haswell.dll",
+            "sizeBytes": 796672,
+            "sha256": "ff74d1594d7045f88ce9c7ed3da63d5069811742e322d9034f9be09f45ca44e1"
+          },
+          {
+            "path": "ggml-cpu-icelake.dll",
+            "sizeBytes": 837632,
+            "sha256": "40e4ea3c2aaf5f708f00dc68e398b2e325e12954693abd95662fca82e00543f8"
+          },
+          {
+            "path": "ggml-cpu-sandybridge.dll",
+            "sizeBytes": 770560,
+            "sha256": "c4d56d36806612925bed65e6f96a1b6919a5350e3b1eb56706f1d5e563f601f3"
+          },
+          {
+            "path": "ggml-cpu-skylakex.dll",
+            "sizeBytes": 839680,
+            "sha256": "3e309e9feeeb97d3f08260ddbbc21da0bc41408f76c15aa603622b450c444431"
+          },
+          {
+            "path": "ggml-cpu-sse42.dll",
+            "sizeBytes": 756736,
+            "sha256": "c9b578b4f147fb770a95ce0c7e6cc2464dfc0a7e405a70a42d8cc6dd7ceef465"
+          },
+          {
+            "path": "ggml-cpu-x64.dll",
+            "sizeBytes": 758784,
+            "sha256": "e23e6db224442f1b11299fdbf1c1f3bd242a0a7c4a3b420043fbed613515de1f"
+          },
+          {
+            "path": "ggml-vulkan.dll",
+            "sizeBytes": 48568832,
+            "sha256": "01c1764f253f43974a21cacddd82d268ea9add5991a7aa1c3961d1ed188bc587"
+          },
+          {
+            "path": "ggml.dll",
+            "sizeBytes": 66560,
+            "sha256": "8f79b06cc311bbd64a18d18ca11188f18675f50bdd8e8bdc5b0de92057edcdf7"
+          },
+          {
+            "path": "runtime-metadata.json",
+            "sizeBytes": 5738,
+            "sha256": "deef6e75e38ce44bd4be97cbc4ad49c1c840a3b8b0988f4f01099e06b6ec2a72"
+          },
+          {
+            "path": "vad-timeline-evidence.json",
+            "sizeBytes": 894,
+            "sha256": "1096fb39f919dcd7193f2b6e355747e0cf231da545c4684ccee0ed0441392b63"
+          },
+          {
+            "path": "whisper-cli.exe",
+            "sizeBytes": 489984,
+            "sha256": "700ad3420ec0b9f1500a297b30802a73aa47f02a529ff7353f228e7ae5f7fb0a"
+          },
+          {
+            "path": "whisper.dll",
+            "sizeBytes": 1310720,
+            "sha256": "922384c2517f2674e7c1616865753d1b857b54737d93a7e5cf20c40a38bd3a85"
+          },
+          {
+            "path": "notices/whisper.cpp-MIT.txt",
+            "sizeBytes": 1099,
+            "sha256": "bcd8ec749126d45cb06737d0690295d73df4b6e7e194205bcf91190368f27285"
+          }
+        ],
+        "distribution": {
+          "kind": "archive",
+          "url": "https://github.com/ShawnSiao/siao-components/releases/download/v1.9.1-siao.1/siao-whisper-vulkan-1.9.1-siao.1-windows-x86_64.zip",
+          "downloadSizeBytes": 18572175,
+          "downloadSha256": "6b994377731ae00fa933e01284d4a03664d078af949c62f54437a6b5ee32d3f5"
+        }
+      },
+      "licenses": [
+        {
+          "spdx": "MIT",
+          "noticeFile": "notices/whisper.cpp-MIT.txt"
+        }
+      ],
+      "capabilities": [
+        "transcription",
+        "vad_timeline.original_media",
+        "runtime_metadata",
+        "gpu_acceleration"
+      ],
+      "entrypoints": {
+        "whisper": "whisper-cli.exe"
+      },
+      "metadata": {
+        "runtimeId": "siao-whisper-vulkan",
+        "releaseTag": "v1.9.1-siao.1",
+        "binaryReleaseRepository": "https://github.com/ShawnSiao/siao-components",
+        "sourceCommit": "080bbbe85230f624f0b52127f1ae1218247989f9",
+        "vadTimelineEvidence": "vad-timeline-evidence.json",
+        "formalIdentity": "1.9.1-siao.1/siao-whisper-vulkan"
       }
     }
   ],
