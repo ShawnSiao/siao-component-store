@@ -672,15 +672,19 @@ mod tests {
                 .unwrap();
             assert_eq!(runtime.version, "1.9.1-siao.1");
             assert!(runtime.capabilities.contains(&"transcription".into()));
-            assert!(runtime
-                .capabilities
-                .contains(&"vad_timeline.original_media".into()));
+            assert!(
+                runtime
+                    .capabilities
+                    .contains(&"vad_timeline.original_media".into())
+            );
             assert!(runtime.capabilities.contains(&"runtime_metadata".into()));
-            assert!(runtime
-                .metadata
-                .get("runtimeId")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|id| id == format!("siao-whisper-{backend}")));
+            assert!(
+                runtime
+                    .metadata
+                    .get("runtimeId")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|id| id == format!("siao-whisper-{backend}"))
+            );
         }
         let ffmpeg = verified_v2
             .components
