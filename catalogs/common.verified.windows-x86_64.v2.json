@@ -24,7 +24,7 @@
         "sha256": "3a48cb955d55c8821b60ccbdbbc6f61bc958f2f3d3b7ad5eaf3d83a543293a27",
         "distribution": {
           "kind": "file",
-          "url": "https://github.com/ShawnSiao/siao-components/releases/download/v1.9.1-siao.1/yt-dlp-2026.06.09-windows-x86_64.exe",
+          "url": "https://github.com/ShawnSiao/siao-components/releases/download/v1.9.1-siao.1-r1/yt-dlp-2026.06.09-windows-x86_64.exe",
           "downloadSizeBytes": 18202192,
           "downloadSha256": "3a48cb955d55c8821b60ccbdbbc6f61bc958f2f3d3b7ad5eaf3d83a543293a27"
         }
@@ -72,7 +72,7 @@
         "sha256": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987",
         "distribution": {
           "kind": "file",
-          "url": "https://github.com/ShawnSiao/siao-components/releases/download/v1.9.1-siao.1/whisper-vad-6.2.0-windows-x86_64.bin",
+          "url": "https://github.com/ShawnSiao/siao-components/releases/download/v1.9.1-siao.1-r1/whisper-vad-6.2.0-windows-x86_64.bin",
           "downloadSizeBytes": 885098,
           "downloadSha256": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"
         }
@@ -111,7 +111,7 @@
         "sha256": "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
         "distribution": {
           "kind": "file",
-          "url": "https://github.com/ShawnSiao/siao-components/releases/download/v1.9.1-siao.1/whisper-model-tiny-1-windows-x86_64.bin",
+          "url": "https://github.com/ShawnSiao/siao-components/releases/download/v1.9.1-siao.1-r1/whisper-model-tiny-1-windows-x86_64.bin",
           "downloadSizeBytes": 77691713,
           "downloadSha256": "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"
         }
@@ -150,7 +150,7 @@
         "sha256": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
         "distribution": {
           "kind": "file",
-          "url": "https://github.com/ShawnSiao/siao-components/releases/download/v1.9.1-siao.1/whisper-model-base-1-windows-x86_64.bin",
+          "url": "https://github.com/ShawnSiao/siao-components/releases/download/v1.9.1-siao.1-r1/whisper-model-base-1-windows-x86_64.bin",
           "downloadSizeBytes": 147951465,
           "downloadSha256": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"
         }
@@ -189,7 +189,7 @@
         "sha256": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
         "distribution": {
           "kind": "file",
-          "url": "https://github.com/ShawnSiao/siao-components/releases/download/v1.9.1-siao.1/whisper-model-small-1-windows-x86_64.bin",
+          "url": "https://github.com/ShawnSiao/siao-components/releases/download/v1.9.1-siao.1-r1/whisper-model-small-1-windows-x86_64.bin",
           "downloadSizeBytes": 487601967,
           "downloadSha256": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b"
         }
@@ -1345,7 +1345,7 @@
         ],
         "distribution": {
           "kind": "archive",
-          "url": "https://github.com/ShawnSiao/siao-components/releases/download/v1.9.1-siao.1/ffmpeg-8.1-windows-x86_64.zip",
+          "url": "https://github.com/ShawnSiao/siao-components/releases/download/v1.9.1-siao.1-r1/ffmpeg-8.1-windows-x86_64.zip",
           "downloadSizeBytes": 70510962,
           "downloadSha256": "0c434d097268f8ee61c96eab3faf048ead646f4ff38ee21027012d23f84e5c19"
         }
@@ -1474,7 +1474,7 @@
         ],
         "distribution": {
           "kind": "archive",
-          "url": "https://github.com/ShawnSiao/siao-components/releases/download/v1.9.1-siao.1/siao-whisper-cpu-1.9.1-siao.1-windows-x86_64.zip",
+          "url": "https://github.com/ShawnSiao/siao-components/releases/download/v1.9.1-siao.1-r1/siao-whisper-cpu-1.9.1-siao.1-windows-x86_64.zip",
           "downloadSizeBytes": 3595000,
           "downloadSha256": "9c885c2a70d2c7088ff8054db36358f3ba7b62c57a9789aa71ea3287c54f3e41"
         }
@@ -1495,7 +1495,7 @@
       },
       "metadata": {
         "runtimeId": "siao-whisper-cpu",
-        "releaseTag": "v1.9.1-siao.1",
+        "releaseTag": "v1.9.1-siao.1-r1",
         "binaryReleaseRepository": "https://github.com/ShawnSiao/siao-components",
         "sourceCommit": "080bbbe85230f624f0b52127f1ae1218247989f9",
         "vadTimelineEvidence": "vad-timeline-evidence.json",
@@ -1611,7 +1611,7 @@
         ],
         "distribution": {
           "kind": "archive",
-          "url": "https://github.com/ShawnSiao/siao-components/releases/download/v1.9.1-siao.1/siao-whisper-vulkan-1.9.1-siao.1-windows-x86_64.zip",
+          "url": "https://github.com/ShawnSiao/siao-components/releases/download/v1.9.1-siao.1-r1/siao-whisper-vulkan-1.9.1-siao.1-windows-x86_64.zip",
           "downloadSizeBytes": 18572175,
           "downloadSha256": "6b994377731ae00fa933e01284d4a03664d078af949c62f54437a6b5ee32d3f5"
         }
@@ -1633,7 +1633,7 @@
       },
       "metadata": {
         "runtimeId": "siao-whisper-vulkan",
-        "releaseTag": "v1.9.1-siao.1",
+        "releaseTag": "v1.9.1-siao.1-r1",
         "binaryReleaseRepository": "https://github.com/ShawnSiao/siao-components",
         "sourceCommit": "080bbbe85230f624f0b52127f1ae1218247989f9",
         "vadTimelineEvidence": "vad-timeline-evidence.json",

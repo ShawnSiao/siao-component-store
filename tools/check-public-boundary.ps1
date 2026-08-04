@@ -22,7 +22,7 @@ $violations = @(
 )
 
 if ($violations.Count -gt 0) {
-    Write-Error ("发现禁止公开的 Git 跟踪文件：" + [Environment]::NewLine + ($violations -join [Environment]::NewLine))
+    Write-Error ("Forbidden public-boundary files are tracked:" + [Environment]::NewLine + ($violations -join [Environment]::NewLine))
     exit 1
 }
 

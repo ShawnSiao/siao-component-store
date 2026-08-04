@@ -1,6 +1,6 @@
 [package]
 name = "siao-component-store-core"
-version = "0.2.1"
+version = "0.2.2"
 description = "Product-independent local component discovery and verification for Siao products."
 edition.workspace = true
 rust-version.workspace = true
