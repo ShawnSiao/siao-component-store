@@ -1,0 +1,43 @@
+{
+  "$schema": "../schemas/catalog.schema.json",
+  "schemaVersion": 2,
+  "protocolVersion": 1,
+  "catalogId": "siao-vplay.verified.windows-x86_64.v2",
+  "consumerId": "siao-vplay",
+  "baseCatalogId": "common.verified.windows-x86_64.v2",
+  "components": [],
+  "requirements": [
+    {
+      "componentId": "ffmpeg",
+      "version": "8.1",
+      "variant": { "platform": "windows", "architecture": "x86_64", "flavor": "lgpl-shared" },
+      "capabilities": ["media_decode", "media_encode", "media_probe"]
+    },
+    {
+      "componentId": "yt-dlp",
+      "version": "2026.06.09",
+      "variant": { "platform": "windows", "architecture": "x86_64" },
+      "capabilities": ["url_import"]
+    },
+    {
+      "componentId": "whisper-vad",
+      "version": "6.2.0",
+      "variant": { "platform": "windows", "architecture": "x86_64", "model": "silero-v6.2" },
+      "capabilities": ["vad"]
+    },
+    {
+      "componentId": "whisper-model",
+      "version": "1",
+      "variant": { "platform": "windows", "architecture": "x86_64", "model": "base" },
+      "capabilities": ["transcription_model"],
+      "optional": true
+    },
+    {
+      "componentId": "whisper-model",
+      "version": "1",
+      "variant": { "platform": "windows", "architecture": "x86_64", "model": "small" },
+      "capabilities": ["transcription_model"],
+      "optional": true
+    }
+  ]
+}

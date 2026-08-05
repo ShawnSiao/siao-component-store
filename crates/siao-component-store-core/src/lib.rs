@@ -10,6 +10,7 @@ pub mod migration;
 pub mod operation;
 pub mod store;
 
+pub use catalog::CatalogBundle;
 pub use error::{StoreError, StoreResult};
 pub use install::{
     DownloadProvider, DownloadRequest, HttpDownloadProvider, InstallRequest, InstallResult,
@@ -510,6 +511,61 @@ mod tests {
             .find(|item| item.component_id == component.component_id)
             .unwrap();
         assert_eq!(status.consumers, vec!["siao-cut", "siao-vplay"]);
+    }
+
+    #[test]
+    fn resolve_and_acquire_prefers_bound_external_over_unbound_managed() {
+        let temp = tempdir().unwrap();
+        let bytes = b"bound external wins";
+        let catalog = v2_file_catalog(bytes);
+        let store =
+            Store::open(StoreConfig::new(temp.path().join("root"), catalog.clone())).unwrap();
+        let component = catalog.components[0].component_ref();
+        store
+            .install_with_provider(
+                InstallRequest::new(component.clone()).with_consumer("siao-cut"),
+                &FixtureDownloadProvider::complete(bytes),
+                None,
+            )
+            .unwrap();
+
+        let external = temp.path().join("vplay-external.bin");
+        fs::write(&external, bytes).unwrap();
+        store
+            .register_existing_for_consumer(&component, &external, "siao-vplay")
+            .unwrap();
+
+        let lease = store
+            .resolve_and_acquire(ResolveRequest::new(
+                component_requirement(&component),
+                "siao-vplay",
+            ))
+            .unwrap();
+        assert_eq!(lease.lease.installation, InstallationKind::External);
+        assert_eq!(lease.entrypoints["file"], external.canonicalize().unwrap());
+    }
+
+    #[test]
+    fn resolve_and_acquire_does_not_adopt_unbound_external() {
+        let temp = tempdir().unwrap();
+        let bytes = b"unbound external";
+        let catalog = v2_file_catalog(bytes);
+        let store =
+            Store::open(StoreConfig::new(temp.path().join("root"), catalog.clone())).unwrap();
+        let component = catalog.components[0].component_ref();
+        let external = temp.path().join("unbound.bin");
+        fs::write(&external, bytes).unwrap();
+        store
+            .register_existing(&component, &external, None)
+            .unwrap();
+
+        let error = store
+            .resolve_and_acquire(ResolveRequest::new(
+                component_requirement(&component),
+                "siao-vplay",
+            ))
+            .unwrap_err();
+        assert!(matches!(error, StoreError::ComponentUnavailable(_)));
     }
 
     #[test]

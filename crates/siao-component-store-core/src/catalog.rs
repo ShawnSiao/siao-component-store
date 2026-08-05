@@ -243,6 +243,7 @@ impl CatalogDocument {
     /// operation provenance.  The digest is deliberately calculated from
     /// the parsed document so equivalent JSON formatting does not change it.
     pub fn digest(&self) -> StoreResult<String> {
+        self.validate()?;
         let encoded = serde_json::to_vec(self)?;
         Ok(crate::hash::sha256_bytes(&encoded))
     }
@@ -278,6 +279,44 @@ impl CatalogDocument {
             }
         }
         Ok(())
+    }
+}
+
+/// A validated common catalog and one consumer requirement catalog.
+///
+/// The bundle keeps the common catalog as the single source of component
+/// identities while validating that every consumer requirement resolves
+/// against the same catalog before a product can use the pair.
+#[derive(Clone, Debug)]
+pub struct CatalogBundle {
+    pub common: CatalogDocument,
+    pub consumer: CatalogDocument,
+}
+
+impl CatalogBundle {
+    pub fn new(common: CatalogDocument, consumer: CatalogDocument) -> StoreResult<Self> {
+        consumer.validate_requirements_against(&common)?;
+        Ok(Self { common, consumer })
+    }
+
+    pub fn from_paths(
+        common_path: impl AsRef<Path>,
+        consumer_path: impl AsRef<Path>,
+    ) -> StoreResult<Self> {
+        Self::new(
+            CatalogDocument::from_path(common_path)?,
+            CatalogDocument::from_path(consumer_path)?,
+        )
+    }
+
+    /// Returns a deterministic digest for both validated catalog documents.
+    pub fn digest(&self) -> StoreResult<String> {
+        self.common.validate()?;
+        self.consumer.validate_requirements_against(&self.common)?;
+        Ok(crate::hash::sha256_bytes(&serde_json::to_vec(&(
+            &self.common,
+            &self.consumer,
+        ))?))
     }
 }
 

@@ -28,10 +28,34 @@ pub fn common_v2() -> StoreResult<CatalogDocument> {
     CatalogBundle::common_v2()
 }
 
+pub fn common_windows_x86_64() -> StoreResult<CatalogDocument> {
+    CatalogDocument::from_json(include_bytes!(
+        "../../../catalogs/common.windows-x86_64.json"
+    ))
+}
+
+pub fn siao_vplay_windows_x86_64() -> StoreResult<CatalogDocument> {
+    CatalogDocument::from_json(include_bytes!("../../../catalogs/siao-vplay.catalog.json"))
+}
+
+pub fn common_verified_windows_x86_64() -> StoreResult<CatalogDocument> {
+    common_v2()
+}
+
+pub fn siao_vplay_verified_transition_windows_x86_64() -> StoreResult<CatalogDocument> {
+    CatalogDocument::from_json(include_bytes!(
+        "../../../catalogs/siao-vplay.catalog.v2-transition.json"
+    ))
+}
+
+pub fn siao_cut_windows_x86_64() -> StoreResult<CatalogDocument> {
+    CatalogDocument::from_json(include_bytes!("../../../catalogs/siao-cut.catalog.json"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use siao_component_store_core::catalog::CATALOG_SCHEMA_VERSION;
+    use siao_component_store_core::{CatalogBundle, catalog::CATALOG_SCHEMA_VERSION};
 
     #[test]
     fn exposes_the_canonical_verified_catalog() {
@@ -53,5 +77,34 @@ mod tests {
             component.version == "1.9.1-siao.1"
                 && component.variant.get("backend").map(String::as_str) == Some("vulkan")
         }));
+    }
+
+    #[test]
+    fn checked_in_consumer_catalogs_match_their_common_catalogs() {
+        let common = common_windows_x86_64().expect("common catalog should validate");
+        let vplay = siao_vplay_windows_x86_64().expect("SiaoVPlay catalog should validate");
+        let cut = siao_cut_windows_x86_64().expect("SiaoCut catalog should validate");
+        CatalogBundle::new(common.clone(), vplay).expect("SiaoVPlay requirements should match");
+        CatalogBundle::new(common, cut).expect("SiaoCut requirements should match");
+    }
+
+    #[test]
+    fn verified_transition_catalog_matches_common_v2_without_whisper_runtime() {
+        let common =
+            common_verified_windows_x86_64().expect("verified common catalog should validate");
+        let vplay = siao_vplay_verified_transition_windows_x86_64()
+            .expect("verified SiaoVPlay catalog should validate");
+        let bundle = CatalogBundle::new(common, vplay).expect("v2 requirements should match");
+        assert_eq!(
+            bundle.consumer.catalog_id,
+            "siao-vplay.verified.windows-x86_64.v2"
+        );
+        assert!(
+            !bundle
+                .consumer
+                .requirements
+                .iter()
+                .any(|requirement| requirement.component_id == "whisper-runtime")
+        );
     }
 }

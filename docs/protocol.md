@@ -1,6 +1,6 @@
-# 组件协议第一版
+# 组件协议与核心 API
 
-本文档描述第一批实现的协议边界。协议只负责组件身份、来源、校验和路径解析，不负责产品功能、模型偏好或业务任务。
+本文档描述协议数据和 core 0.2 API 的边界。协议只负责组件身份、来源、校验和路径解析，不负责产品功能、模型偏好或业务任务。
 
 ## 文件角色
 
@@ -19,6 +19,9 @@
 ### 消费者需求清单
 
 `catalogs/siao-cut.catalog.json` 和 `catalogs/siao-vplay.catalog.json` 记录产品需要的组件能力。需求清单不代表组件已经安装，也不改变公共清单中的哈希。
+
+`catalogs/siao-vplay.catalog.v2-transition.json` 是不包含 Whisper runtime requirement 的 v2 过渡需求清单。它只能与
+`common.verified.windows-x86_64.v2` 通过 `CatalogBundle` 校验后使用，不能替代最终产品 catalog。
 
 ## 组件身份
 
@@ -40,9 +43,12 @@ componentId + version + variant + artifact.sha256/fileManifestSha256
 
 不能根据文件名、目录名或版本字符串的相似程度判断兼容性。
 
+`CatalogComponent::identity_hash()` 将完整组件 key、安装后大小和 artifact/file-manifest 哈希绑定。`CatalogDocument::digest()`
+和 `CatalogBundle::digest()` 用于把 operation provenance 绑定到已验证的 catalog 内容。
+
 ## 组件来源
 
-第一版只接受清单内的固定来源。清单中的 `source.url` 表示上游来源，`artifact.url` 表示可获取的固定产物；最终可信条件仍是大小和哈希匹配。
+Store 只接受清单内的固定来源。清单中的 `source.url` 表示上游来源，v2 的 `artifact.distribution` 表示可获取的固定产物；最终可信条件仍是大小和哈希匹配。
 
 Whisper CPU／Vulkan 运行时属于多文件、源代码构建的目录型组件。其可信条件是所有列出的文件通过校验，并且按以下规则计算的文件 manifest 哈希匹配：
 
@@ -63,25 +69,33 @@ Whisper CPU／Vulkan 运行时属于多文件、源代码构建的目录型组�
 - `verified` 才能被 `resolve` 返回；
 - `unverified` 和 `failed` 只能用于状态展示或后续重新登记。
 
-第一版的 `Store::open` 支持显式根目录和默认根目录发现。默认位置为：
+`Store::open` 支持显式根目录和默认根目录发现。默认位置为：
 
 ```text
 %LOCALAPPDATA%\Siao\component-store
 ```
 
-用户改目录所需的持久化位置记录已经定义在 `location-config.schema.json`，真正的复制迁移放到后续安装阶段实现。
+根目录迁移、恢复和旧根清理由 Store 负责；产品 adapter 不直接修改 manifest、journal、lease 或 packages。
 
 ## 核心 API
 
 ```text
 Store::open(config)
 Store::list_components()
+Store::list_installations()
 Store::register_existing(component_ref, path, consumer_id)
+Store::register_existing_for_consumer(component_ref, path, consumer_id)
+Store::resolve_and_acquire(ResolveRequest::new(requirement, consumer_id))
 Store::verify(component_ref)
 Store::resolve(requirement)
+Store::release_consumer(consumer_id, component_ref)
+Store::remove_if_unused(component_ref)
 ```
 
-`register_existing` 只登记已有文件或目录，不复制文件。`resolve` 只返回已经通过固定清单校验的入口路径。
+`CatalogBundle::new(common, consumer)` 会校验 `baseCatalogId`、requirements、组件 identity 和 capabilities 是否一致。
+`register_existing` 只登记已有文件或目录，不复制文件。
+`resolve_and_acquire` 按「当前消费者已绑定的 verified managed → 已绑定的 verified external → 未绑定的 verified managed」顺序选择来源，
+并原子创建 lease 和消费者引用；未显式登记的 external 不会被自动采用。`resolve` 只返回已经通过固定清单校验的入口路径，作为兼容 API 保留。
 
 ## 产品边界
 
