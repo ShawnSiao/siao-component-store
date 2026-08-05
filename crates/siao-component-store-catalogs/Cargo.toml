@@ -1,6 +1,6 @@
 [package]
 name = "siao-component-store-catalogs"
-version = "0.2.4"
+version = "0.2.5"
 description = "Canonical product-independent Siao Component Store catalogs."
 edition.workspace = true
 rust-version.workspace = true
@@ -8,4 +8,4 @@ license.workspace = true
 publish = false
 
 [dependencies]
-siao-component-store-core = { path = "../siao-component-store-core", version = "0.2.4" }
+siao-component-store-core = { path = "../siao-component-store-core", version = "0.2.5" }
