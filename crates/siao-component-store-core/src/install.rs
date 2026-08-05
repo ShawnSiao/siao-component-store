@@ -28,6 +28,7 @@ const DOWNLOAD_PART_FILE: &str = "download.part";
 const DOWNLOAD_METADATA_FILE: &str = "download.meta.json";
 const PAYLOAD_DIR: &str = "payload";
 const PACKAGE_METADATA_FILE: &str = "package.json";
+const DOWNLOAD_PROGRESS_PERSIST_BYTES: u64 = 4 * 1024 * 1024;
 const IDENTITY_LOCK_PREFIX: &str = "identity-";
 const IDENTITY_LOCK_SUFFIX: &str = ".lock";
 
@@ -365,6 +366,7 @@ pub(crate) fn install(
             expected_size: distribution.download_size_bytes,
             expected_sha256: distribution.download_sha256.clone(),
         };
+        let mut last_persisted = resume_from;
         let download_result = provider.download(
             &download_request,
             &download_path,
@@ -372,7 +374,17 @@ pub(crate) fn install(
             &mut |processed| {
                 check_operation_control(store, &operation.operation_id)?;
                 operation.processed_bytes = Some(processed);
-                persist_progress(store, &operation, Some(&download_path), &mut observer)
+                if should_persist_download_progress(
+                    last_persisted,
+                    processed,
+                    distribution.download_size_bytes,
+                ) {
+                    persist_progress(store, &operation, Some(&download_path), &mut observer)?;
+                    last_persisted = processed;
+                } else {
+                    emit_progress(&operation, Some(&download_path), &mut observer);
+                }
+                Ok(())
             },
         );
         if let Err(error) = download_result {
@@ -1018,6 +1030,11 @@ fn persist_progress(
     Ok(())
 }
 
+fn should_persist_download_progress(last_persisted: u64, processed: u64, total: u64) -> bool {
+    processed >= total
+        || processed.saturating_sub(last_persisted) >= DOWNLOAD_PROGRESS_PERSIST_BYTES
+}
+
 fn emit_progress(
     operation: &OperationJournal,
     current_path: Option<&Path>,
@@ -1153,4 +1170,25 @@ fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis() as u64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DOWNLOAD_PROGRESS_PERSIST_BYTES, should_persist_download_progress};
+
+    #[test]
+    fn download_progress_persists_at_bounded_intervals_and_completion() {
+        let last = 10;
+        assert!(!should_persist_download_progress(
+            last,
+            last + DOWNLOAD_PROGRESS_PERSIST_BYTES - 1,
+            u64::MAX,
+        ));
+        assert!(should_persist_download_progress(
+            last,
+            last + DOWNLOAD_PROGRESS_PERSIST_BYTES,
+            u64::MAX,
+        ));
+        assert!(should_persist_download_progress(last, 100, 100));
+    }
 }

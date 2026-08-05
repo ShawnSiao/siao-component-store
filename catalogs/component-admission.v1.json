@@ -1,0 +1,219 @@
+{
+  "$schema": "../schemas/component-admission.schema.json",
+  "schemaVersion": 1,
+  "policyVersion": 1,
+  "catalogId": "common.verified.windows-x86_64.v2",
+  "reviewedAt": "2026-08-05",
+  "reviews": [
+    {
+      "component": {
+        "componentId": "yt-dlp",
+        "version": "2026.06.09",
+        "variant": {
+          "platform": "windows",
+          "architecture": "x86_64"
+        }
+      },
+      "classification": "conditional",
+      "consumerIds": [
+        "siao-cut",
+        "siao-vplay"
+      ],
+      "benefitReasons": [
+        "multi-consumer-exact-match"
+      ],
+      "reviewTriggers": [
+        "upstream-release-requested",
+        "consumer-version-divergence",
+        "product-local-updater-required",
+        "license-change"
+      ],
+      "rationale": "两个产品当前使用相同固定文件，但资产较小且上游更新频繁，后续版本需要重新确认共享收益。"
+    },
+    {
+      "component": {
+        "componentId": "whisper-vad",
+        "version": "6.2.0",
+        "variant": {
+          "platform": "windows",
+          "architecture": "x86_64",
+          "model": "silero-v6.2"
+        }
+      },
+      "classification": "shared",
+      "consumerIds": [
+        "siao-cut",
+        "siao-vplay"
+      ],
+      "benefitReasons": [
+        "multi-consumer-exact-match",
+        "support-asset"
+      ],
+      "reviewTriggers": [
+        "model-format-change",
+        "runtime-contract-change",
+        "license-change"
+      ],
+      "rationale": "两个产品使用相同的固定 VAD 支持资产，并由 Whisper runtime 能力契约引用。"
+    },
+    {
+      "component": {
+        "componentId": "whisper-model",
+        "version": "1",
+        "variant": {
+          "platform": "windows",
+          "architecture": "x86_64",
+          "model": "tiny"
+        }
+      },
+      "classification": "conditional",
+      "consumerIds": [
+        "siao-cut"
+      ],
+      "benefitReasons": [
+        "large-immutable-asset"
+      ],
+      "reviewTriggers": [
+        "catalog-major-review",
+        "consumer-set-changed",
+        "model-format-change",
+        "license-change"
+      ],
+      "rationale": "资产固定且体积较大，但当前公共 consumer requirements 只有 SiaoCut 使用该模型。"
+    },
+    {
+      "component": {
+        "componentId": "whisper-model",
+        "version": "1",
+        "variant": {
+          "platform": "windows",
+          "architecture": "x86_64",
+          "model": "base"
+        }
+      },
+      "classification": "shared",
+      "consumerIds": [
+        "siao-cut",
+        "siao-vplay"
+      ],
+      "benefitReasons": [
+        "large-immutable-asset",
+        "multi-consumer-exact-match"
+      ],
+      "reviewTriggers": [
+        "model-format-change",
+        "consumer-version-divergence",
+        "license-change"
+      ],
+      "rationale": "两个产品使用相同的不可变模型，重复下载和存储成本明显。"
+    },
+    {
+      "component": {
+        "componentId": "whisper-model",
+        "version": "1",
+        "variant": {
+          "platform": "windows",
+          "architecture": "x86_64",
+          "model": "small"
+        }
+      },
+      "classification": "shared",
+      "consumerIds": [
+        "siao-cut",
+        "siao-vplay"
+      ],
+      "benefitReasons": [
+        "large-immutable-asset",
+        "multi-consumer-exact-match"
+      ],
+      "reviewTriggers": [
+        "model-format-change",
+        "consumer-version-divergence",
+        "license-change"
+      ],
+      "rationale": "两个产品使用相同的不可变模型，单份安装可以避免接近 488 MB 的重复存储。"
+    },
+    {
+      "component": {
+        "componentId": "ffmpeg",
+        "version": "8.1",
+        "variant": {
+          "platform": "windows",
+          "architecture": "x86_64",
+          "flavor": "lgpl-shared"
+        }
+      },
+      "classification": "conditional",
+      "consumerIds": [
+        "siao-cut",
+        "siao-vplay"
+      ],
+      "benefitReasons": [
+        "large-immutable-asset",
+        "multi-consumer-exact-match",
+        "expensive-validation"
+      ],
+      "reviewTriggers": [
+        "build-contract-change",
+        "codec-requirement-change",
+        "consumer-version-divergence",
+        "license-change"
+      ],
+      "rationale": "两个产品当前需要相同构建，但编解码能力、动态库和许可证要求发生变化时可能需要拆分 variant。"
+    },
+    {
+      "component": {
+        "componentId": "whisper-runtime",
+        "version": "1.9.1-siao.1",
+        "variant": {
+          "platform": "windows",
+          "architecture": "x86_64",
+          "backend": "cpu"
+        }
+      },
+      "classification": "shared",
+      "consumerIds": [
+        "siao-cut",
+        "siao-vplay"
+      ],
+      "benefitReasons": [
+        "multi-consumer-exact-match",
+        "expensive-validation"
+      ],
+      "reviewTriggers": [
+        "runtime-contract-change",
+        "backend-compatibility-change",
+        "consumer-version-divergence",
+        "license-change"
+      ],
+      "rationale": "两个产品使用相同的 CPU runtime、入口点和原始媒体 VAD timeline 证据。"
+    },
+    {
+      "component": {
+        "componentId": "whisper-runtime",
+        "version": "1.9.1-siao.1",
+        "variant": {
+          "platform": "windows",
+          "architecture": "x86_64",
+          "backend": "vulkan"
+        }
+      },
+      "classification": "shared",
+      "consumerIds": [
+        "siao-cut",
+        "siao-vplay"
+      ],
+      "benefitReasons": [
+        "multi-consumer-exact-match",
+        "expensive-validation"
+      ],
+      "reviewTriggers": [
+        "runtime-contract-change",
+        "backend-compatibility-change",
+        "consumer-version-divergence",
+        "license-change"
+      ],
+      "rationale": "两个产品使用相同的 Vulkan runtime，GPU 后端由完整 variant 与 CPU 版本隔离。"
+    }
+  ]
+}

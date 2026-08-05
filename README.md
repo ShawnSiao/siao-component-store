@@ -24,12 +24,14 @@ Siao Component Store 是面向 SiaoCut、SiaoVPlay 及未来本地优先产品�
 1. [协议说明](docs/protocol.md)
 2. [研发规范](CONTRIBUTING.md)
 3. [固定组件身份](docs/component-ids.md)
-4. [公共组件清单](catalogs/common.windows-x86_64.json)
-5. [v2 过渡公共清单](catalogs/common.verified.windows-x86_64.v2.json)
-6. [SiaoCut 需求清单](catalogs/siao-cut.catalog.json)
-7. [SiaoVPlay v2 过渡需求清单](catalogs/siao-vplay.catalog.v2-transition.json)
-8. [catalogs data crate](crates/siao-component-store-catalogs/src/lib.rs)
-9. [demo-consumer](examples/demo-consumer/src/main.rs)
+4. [共享组件准入规范](docs/component-admission.md)
+5. [公共组件清单](catalogs/common.windows-x86_64.json)
+6. [v2 正式公共清单](catalogs/common.verified.windows-x86_64.v2.json)
+7. [组件准入记录](catalogs/component-admission.v1.json)
+8. [SiaoCut 需求清单](catalogs/siao-cut.catalog.json)
+9. [SiaoVPlay v2 过渡需求清单](catalogs/siao-vplay.catalog.v2-transition.json)
+10. [catalogs data crate](crates/siao-component-store-catalogs/src/lib.rs)
+11. [demo-consumer](examples/demo-consumer/src/main.rs)
 
 Whisper CPU/Vulkan 的共享 v2 身份统一为 `1.9.1-siao.1`、`siao-whisper-cpu` 和
 `siao-whisper-vulkan`。旧 `siaocut` identity 只保留为 legacy 迁移证据，不得静默
@@ -42,6 +44,7 @@ cargo fmt --all -- --check
 cargo test --workspace --all-targets
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 python tools/validate-catalog-schemas.py
+python tools/validate-component-admission.py
 pwsh -File tools/check-public-boundary.ps1
 git diff --check
 ```

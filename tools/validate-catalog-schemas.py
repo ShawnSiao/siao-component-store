@@ -9,6 +9,7 @@ from jsonschema import Draft202012Validator
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_DIR = ROOT / "schemas"
 CATALOG_DIR = ROOT / "catalogs"
+NON_CATALOG_JSON = {"component-admission.v1.json"}
 
 
 def read_json(path: Path) -> object:
@@ -74,6 +75,8 @@ def main() -> None:
 
     catalog_validator = Draft202012Validator(schemas["catalog.schema.json"])
     for catalog_path in sorted(CATALOG_DIR.glob("*.json")):
+        if catalog_path.name in NON_CATALOG_JSON:
+            continue
         validate_instance(catalog_validator, read_json(catalog_path), catalog_path)
         print(f"catalog-schema-valid: {catalog_path}")
 
