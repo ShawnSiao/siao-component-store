@@ -52,6 +52,16 @@ examples -> siao-component-store-core
 
 任何阶段发现需求、架构或验收条件变化，都应先更新本机任务记录，再继续实施。
 
+## 共享组件准入
+
+新增或升级 common catalog 组件前，必须按 [`docs/component-admission.md`](docs/component-admission.md) 完成准入审查。审查针对完整组件键，不允许把同名但版本、variant、构建能力或许可证不同的资产视为同一组件。
+
+- `shared` 适用于已经证明可长期跨产品复用的固定资产。
+- `conditional` 适用于当前可共享、但需要在更新频率、构建契约或消费者变化时复审的资产。
+- `product-local` 不得进入 common catalog。
+
+每次 common catalog 变更必须同步更新 `catalogs/component-admission.v1.json`。校验器要求公共 catalog 中的每个组件键都具有唯一的准入记录。
+
 ## 编码规范
 
 - 使用 Rust 2024 和 workspace 声明的 MSRV；统一运行 rustfmt 和 Clippy。
@@ -87,6 +97,7 @@ examples -> siao-component-store-core
 
 ~~~powershell
 python tools/validate-catalog-schemas.py
+python tools/validate-component-admission.py
 pwsh -File tools/check-public-boundary.ps1
 cargo fmt --all -- --check
 cargo test --workspace --all-targets
