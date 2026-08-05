@@ -14,7 +14,8 @@ use crate::{
     location::replace_file_atomic,
 };
 
-pub const OPERATION_SCHEMA_VERSION: u32 = 1;
+pub const LEGACY_OPERATION_SCHEMA_VERSION: u32 = 1;
+pub const OPERATION_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -109,6 +110,16 @@ pub struct OperationJournal {
     pub operation_type: OperationType,
     pub state: OperationState,
     #[serde(default)]
+    pub catalog_id: Option<String>,
+    #[serde(default)]
+    pub catalog_digest: Option<String>,
+    #[serde(default)]
+    pub component_identity_hash: Option<String>,
+    #[serde(default)]
+    pub owner_id: Option<String>,
+    #[serde(default)]
+    pub owner_process_id: Option<u32>,
+    #[serde(default)]
     pub component: Option<ComponentRef>,
     #[serde(default)]
     pub consumer_id: Option<String>,
@@ -148,6 +159,11 @@ impl OperationJournal {
             operation_id: operation_id.into(),
             operation_type: OperationType::Install,
             state: OperationState::Queued,
+            catalog_id: None,
+            catalog_digest: None,
+            component_identity_hash: None,
+            owner_id: None,
+            owner_process_id: None,
             component: Some(component),
             consumer_id,
             staging_path: Some(path_string(staging_path.into())),
@@ -179,6 +195,11 @@ impl OperationJournal {
             operation_id: operation_id.into(),
             operation_type: OperationType::Migration,
             state: OperationState::Queued,
+            catalog_id: None,
+            catalog_digest: None,
+            component_identity_hash: None,
+            owner_id: None,
+            owner_process_id: None,
             component: None,
             consumer_id: None,
             staging_path: None,
@@ -199,7 +220,10 @@ impl OperationJournal {
     }
 
     pub fn validate(&self) -> StoreResult<()> {
-        if self.schema_version != OPERATION_SCHEMA_VERSION {
+        if !matches!(
+            self.schema_version,
+            LEGACY_OPERATION_SCHEMA_VERSION | OPERATION_SCHEMA_VERSION
+        ) {
             return Err(StoreError::InvalidOperation(format!(
                 "不支持的 schemaVersion：{}",
                 self.schema_version
@@ -210,6 +234,33 @@ impl OperationJournal {
                 "不支持的 protocolVersion：{}",
                 self.protocol_version
             )));
+        }
+        if let Some(catalog_id) = &self.catalog_id {
+            validate_identifier(catalog_id, "catalogId").map_err(invalid_operation_error)?;
+        }
+        for (field, value) in [
+            ("catalogDigest", self.catalog_digest.as_deref()),
+            (
+                "componentIdentityHash",
+                self.component_identity_hash.as_deref(),
+            ),
+        ] {
+            if let Some(value) = value {
+                if value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                    return Err(StoreError::InvalidOperation(format!(
+                        "{} 必须是 SHA-256",
+                        field
+                    )));
+                }
+            }
+        }
+        if let Some(owner_id) = &self.owner_id {
+            validate_identifier(owner_id, "ownerId").map_err(invalid_operation_error)?;
+        }
+        if self.owner_process_id == Some(0) {
+            return Err(StoreError::InvalidOperation(
+                "ownerProcessId 必须大于 0".into(),
+            ));
         }
         validate_identifier(&self.operation_id, "operationId").map_err(invalid_operation_error)?;
         if self.created_at_ms > self.updated_at_ms {
@@ -372,7 +423,16 @@ impl OperationJournal {
 
     pub fn read(path: impl AsRef<Path>) -> StoreResult<Self> {
         let operation: Self = serde_json::from_slice(&fs::read(path)?)?;
-        operation.validate()?;
+        match operation.validate() {
+            Ok(()) => {}
+            Err(StoreError::InvalidOperation(message))
+                if message.contains("不支持的 schemaVersion")
+                    || message.contains("不支持的 protocolVersion") =>
+            {
+                return Err(StoreError::ForeignOrIncompatibleOperation(message));
+            }
+            Err(error) => return Err(error),
+        }
         Ok(operation)
     }
 

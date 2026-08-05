@@ -17,7 +17,7 @@
   ],
   "properties": {
     "$schema": { "type": "string" },
-    "schemaVersion": { "const": 1 },
+    "schemaVersion": { "enum": [1, 2] },
     "protocolVersion": { "const": 1 },
     "operationId": {
       "type": "string",
@@ -39,6 +39,26 @@
         "failed",
         "recoverable"
       ]
+    },
+    "catalogId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+    },
+    "catalogDigest": {
+      "type": "string",
+      "pattern": "^[a-fA-F0-9]{64}$"
+    },
+    "componentIdentityHash": {
+      "type": "string",
+      "pattern": "^[a-fA-F0-9]{64}$"
+    },
+    "ownerId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+    },
+    "ownerProcessId": {
+      "type": "integer",
+      "minimum": 1
     },
     "component": { "$ref": "#/$defs/componentRef" },
     "consumerId": {

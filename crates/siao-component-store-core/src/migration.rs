@@ -112,6 +112,7 @@ pub(crate) fn migrate(
     let total_bytes = managed_payload_size(store, &manifest)?;
     ensure_target_space(&target_root, total_bytes)?;
     let operation_id = request.operation_id.unwrap_or_else(generate_operation_id);
+    let operation_lock = store.acquire_operation_owner(&operation_id)?;
     let operation_path = source_root
         .join(OPERATIONS_DIR)
         .join(format!("{}.json", operation_id));
@@ -123,6 +124,10 @@ pub(crate) fn migrate(
     }
     let mut operation =
         OperationJournal::new_migration(operation_id, source_root.clone(), target_root.clone())?;
+    operation.catalog_id = Some(store.catalog().catalog_id.clone());
+    operation.catalog_digest = Some(store.catalog().digest()?);
+    operation.owner_id = Some(format!("pid-{}", std::process::id()));
+    operation.owner_process_id = Some(std::process::id());
     operation.location_config_path = Some(location_config_path.to_string_lossy().into_owned());
     operation.total_bytes = (total_bytes > 0).then_some(total_bytes);
     store.write_operation(&operation)?;
@@ -151,8 +156,10 @@ pub(crate) fn migrate(
         let _ = store.write_operation(&operation);
         persist_progress(&operation, &source_root, &target_root, None, &mut observer);
         drop(migration_lock);
+        drop(operation_lock);
         return Err(error);
     }
+    drop(operation_lock);
     drop(migration_lock);
     Ok(MigrationResult {
         operation_id: operation.operation_id,
@@ -179,6 +186,7 @@ pub(crate) fn resume(
     validate_migration_paths(&source_root, &target_root)?;
     let location_config_path = migration_config_path(&operation)?;
     let migration_lock = acquire_migration_lock(&source_root)?;
+    let operation_lock = store.acquire_operation_owner(operation_id)?;
     operation = store.read_operation(operation_id)?;
     validate_resumable_migration(&operation)?;
     reject_other_operations_for_resume(store, operation_id)?;
@@ -186,6 +194,7 @@ pub(crate) fn resume(
     let config_points_to_target = config_points_to_target(&location_config_path, &target_root)?;
     if config_points_to_target && migration_target_is_valid(store, &source_root, &target_root) {
         complete_migration_journals(store, &operation, &source_root, &target_root)?;
+        drop(operation_lock);
         drop(migration_lock);
         return Ok(MigrationResult {
             operation_id: operation.operation_id,
@@ -221,9 +230,11 @@ pub(crate) fn resume(
         operation.mark_recoverable("migration-resume-failed", error.to_string());
         let _ = store.write_operation(&operation);
         persist_progress(&operation, &source_root, &target_root, None, &mut observer);
+        drop(operation_lock);
         drop(migration_lock);
         return Err(error);
     }
+    drop(operation_lock);
     drop(migration_lock);
     Ok(MigrationResult {
         operation_id: operation.operation_id,
@@ -303,7 +314,13 @@ pub(crate) fn recover_migrations(store: &Store) -> StoreResult<()> {
         if operation.operation_type != OperationType::Migration || operation.is_terminal() {
             continue;
         }
-        recover_migration(store, &operation)?;
+        let Ok(operation_lock) = store.acquire_operation_owner(&operation.operation_id) else {
+            continue;
+        };
+        if store.ensure_operation_compatible(&operation).is_ok() {
+            recover_migration(store, &operation)?;
+        }
+        drop(operation_lock);
     }
     Ok(())
 }
@@ -693,10 +710,15 @@ fn execute_migration(
         Some(location_config_path),
         observer,
     );
+    // Serialize the config cutover with every new task/lease entry point and
+    // recheck active operations under the same lock.
+    let location_lock = crate::location::acquire_location_lock(location_config_path)?;
+    reject_active_operations_except(store, &operation.operation_id)?;
     write_config(
         location_config_path,
         &LocationConfig::new(target_root.to_string_lossy()),
     )?;
+    drop(location_lock);
     operation.transition(OperationState::Completed)?;
     persist_migration_operation(store, target_root, operation)?;
     persist_progress(
@@ -1102,7 +1124,14 @@ fn is_within(child: &Path, parent: &Path) -> bool {
 }
 
 fn reject_active_operations(store: &Store) -> StoreResult<()> {
+    reject_active_operations_except(store, "")
+}
+
+fn reject_active_operations_except(store: &Store, ignored_operation_id: &str) -> StoreResult<()> {
     for operation in store.list_operations()? {
+        if operation.operation_id == ignored_operation_id {
+            continue;
+        }
         if !operation.is_terminal() && operation.state != OperationState::Recoverable {
             return Err(StoreError::InvalidOperation(format!(
                 "存在未完成操作，不能迁移：{}",

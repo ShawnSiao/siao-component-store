@@ -40,6 +40,17 @@ pub enum StoreError {
     ComponentUnavailable(String),
     #[error("组件仍在使用：{0}")]
     ComponentInUse(String),
+    #[error("组件来源选择冲突：{0}")]
+    AmbiguousSource(String),
+    #[error("操作由其他进程持有：{0}")]
+    OperationOwned(String),
+    #[error("操作与当前 catalog 不兼容：{0}")]
+    ForeignOrIncompatibleOperation(String),
+    #[error("Store 根目录已过期：打开时为 {opened_root}，当前为 {current_root}")]
+    StaleStoreRoot {
+        opened_root: PathBuf,
+        current_root: PathBuf,
+    },
 }
 
 pub type StoreResult<T> = Result<T, StoreError>;

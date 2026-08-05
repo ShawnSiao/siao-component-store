@@ -10,6 +10,7 @@ pub mod migration;
 pub mod operation;
 pub mod store;
 
+pub use catalog::CatalogBundle;
 pub use error::{StoreError, StoreResult};
 pub use install::{
     DownloadProvider, DownloadRequest, HttpDownloadProvider, InstallRequest, InstallResult,
@@ -21,7 +22,8 @@ pub use migration::{
 };
 pub use operation::{OPERATION_SCHEMA_VERSION, OperationJournal, OperationState, OperationType};
 pub use store::{
-    ComponentState, ComponentStatus, ResolvedComponent, Store, StoreConfig, VerificationReport,
+    ComponentState, ComponentStatus, InstallationRecord, LeasedComponent, ResolveRequest,
+    ResolvedComponent, Store, StoreConfig, VerificationReport,
 };
 
 #[cfg(test)]
@@ -47,10 +49,10 @@ mod tests {
         hash::file_manifest_sha256,
         install::{DownloadProvider, DownloadRequest, InstallRequest, SourcePolicy},
         location::{LocationConfig, read_config, write_config},
-        manifest::StoreManifest,
+        manifest::{InstallationKind, StoreManifest},
         migration::MigrationRequest,
         operation::{OperationJournal, OperationState},
-        store::{ComponentState, Store, StoreConfig},
+        store::{ComponentState, ResolveRequest, Store, StoreConfig},
     };
 
     fn variant(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -427,6 +429,180 @@ mod tests {
     }
 
     #[test]
+    fn resolve_and_acquire_uses_explicit_external_binding_and_returns_entrypoints() {
+        let temp = tempdir().unwrap();
+        let bytes = b"bound external fixture";
+        let catalog = fixture_catalog(bytes, b"first", b"second");
+        let store =
+            Store::open(StoreConfig::new(temp.path().join("root"), catalog.clone())).unwrap();
+        let first_path = temp.path().join("first.bin");
+        let second_path = temp.path().join("second.bin");
+        fs::write(&first_path, bytes).unwrap();
+        fs::write(&second_path, bytes).unwrap();
+        let component = catalog.components[0].component_ref();
+        store
+            .register_existing_for_consumer(&component, &first_path, "siao-cut")
+            .unwrap();
+        let requirement = component_requirement(&component);
+        let first = store
+            .resolve_and_acquire(ResolveRequest::new(requirement.clone(), "siao-cut"))
+            .unwrap();
+        assert_eq!(
+            first.entrypoints["file"],
+            first_path.canonicalize().unwrap()
+        );
+        store.release(&first.lease.lease_id).unwrap();
+
+        store
+            .register_existing_for_consumer(&component, &second_path, "siao-cut")
+            .unwrap();
+        let second = store
+            .resolve_and_acquire(ResolveRequest::new(requirement, "siao-cut"))
+            .unwrap();
+        assert_eq!(
+            second.entrypoints["file"],
+            second_path.canonicalize().unwrap()
+        );
+        let installations = store.list_installations().unwrap();
+        let active = installations
+            .iter()
+            .filter(|installation| installation.consumers == ["siao-cut"])
+            .collect::<Vec<_>>();
+        assert_eq!(active.len(), 1);
+        assert_eq!(
+            active[0].path,
+            second_path.canonicalize().unwrap().to_string_lossy()
+        );
+    }
+
+    #[test]
+    fn managed_reuse_atomically_binds_a_second_consumer() {
+        let temp = tempdir().unwrap();
+        let bytes = b"managed fixture";
+        let catalog = v2_file_catalog(bytes);
+        let store =
+            Store::open(StoreConfig::new(temp.path().join("root"), catalog.clone())).unwrap();
+        let component = catalog.components[0].component_ref();
+        let provider = FixtureDownloadProvider::complete(bytes);
+        store
+            .install_with_provider(
+                InstallRequest::new(component.clone()).with_consumer("siao-cut"),
+                &provider,
+                None,
+            )
+            .unwrap();
+        let lease = store
+            .resolve_and_acquire(ResolveRequest::new(
+                ComponentRequirement {
+                    component_id: component.component_id.clone(),
+                    version: component.version.clone(),
+                    variant: component.variant.clone(),
+                    capabilities: vec!["fixture".into()],
+                    optional: false,
+                },
+                "siao-vplay",
+            ))
+            .unwrap();
+        assert_eq!(lease.lease.installation, InstallationKind::Managed);
+        let status = store
+            .list_components()
+            .unwrap()
+            .into_iter()
+            .find(|item| item.component_id == component.component_id)
+            .unwrap();
+        assert_eq!(status.consumers, vec!["siao-cut", "siao-vplay"]);
+    }
+
+    #[test]
+    fn resolve_and_acquire_prefers_bound_external_over_unbound_managed() {
+        let temp = tempdir().unwrap();
+        let bytes = b"bound external wins";
+        let catalog = v2_file_catalog(bytes);
+        let store =
+            Store::open(StoreConfig::new(temp.path().join("root"), catalog.clone())).unwrap();
+        let component = catalog.components[0].component_ref();
+        store
+            .install_with_provider(
+                InstallRequest::new(component.clone()).with_consumer("siao-cut"),
+                &FixtureDownloadProvider::complete(bytes),
+                None,
+            )
+            .unwrap();
+
+        let external = temp.path().join("vplay-external.bin");
+        fs::write(&external, bytes).unwrap();
+        store
+            .register_existing_for_consumer(&component, &external, "siao-vplay")
+            .unwrap();
+
+        let lease = store
+            .resolve_and_acquire(ResolveRequest::new(
+                component_requirement(&component),
+                "siao-vplay",
+            ))
+            .unwrap();
+        assert_eq!(lease.lease.installation, InstallationKind::External);
+        assert_eq!(lease.entrypoints["file"], external.canonicalize().unwrap());
+    }
+
+    #[test]
+    fn resolve_and_acquire_does_not_adopt_unbound_external() {
+        let temp = tempdir().unwrap();
+        let bytes = b"unbound external";
+        let catalog = v2_file_catalog(bytes);
+        let store =
+            Store::open(StoreConfig::new(temp.path().join("root"), catalog.clone())).unwrap();
+        let component = catalog.components[0].component_ref();
+        let external = temp.path().join("unbound.bin");
+        fs::write(&external, bytes).unwrap();
+        store
+            .register_existing(&component, &external, None)
+            .unwrap();
+
+        let error = store
+            .resolve_and_acquire(ResolveRequest::new(
+                component_requirement(&component),
+                "siao-vplay",
+            ))
+            .unwrap_err();
+        assert!(matches!(error, StoreError::ComponentUnavailable(_)));
+    }
+
+    #[test]
+    fn stale_default_store_refuses_new_writes_after_location_cutover() {
+        let temp = tempdir().unwrap();
+        let location_path = temp.path().join("location.json");
+        let old_root = temp.path().join("old");
+        let new_root = temp.path().join("new");
+        let bytes = b"stale root fixture";
+        let catalog = fixture_catalog(bytes, b"first", b"second");
+        write_config(
+            &location_path,
+            &LocationConfig::new(old_root.to_string_lossy()),
+        )
+        .unwrap();
+        let store = Store::open(
+            StoreConfig::new(&old_root, catalog.clone()).with_location_config_path(&location_path),
+        )
+        .unwrap();
+        write_config(
+            &location_path,
+            &LocationConfig::new(new_root.to_string_lossy()),
+        )
+        .unwrap();
+        let external = temp.path().join("fixture.bin");
+        fs::write(&external, bytes).unwrap();
+        let error = store
+            .register_existing_for_consumer(
+                &catalog.components[0].component_ref(),
+                &external,
+                "siao-cut",
+            )
+            .unwrap_err();
+        assert!(matches!(error, StoreError::StaleStoreRoot { .. }));
+    }
+
+    #[test]
     fn registers_and_resolves_a_verified_directory_manifest() {
         let temp = tempdir().unwrap();
         let catalog = fixture_catalog(b"file", b"first", b"second");
@@ -540,7 +716,32 @@ mod tests {
 
         assert_eq!(common.components.len(), 8);
         assert_eq!(verified_v2.schema_version, CATALOG_SCHEMA_VERSION);
-        assert_eq!(verified_v2.components.len(), 6);
+        assert_eq!(verified_v2.components.len(), 8);
+        for backend in ["cpu", "vulkan"] {
+            let runtime = verified_v2
+                .components
+                .iter()
+                .find(|component| {
+                    component.component_id == "whisper-runtime"
+                        && component.variant.get("backend").map(String::as_str) == Some(backend)
+                })
+                .unwrap();
+            assert_eq!(runtime.version, "1.9.1-siao.1");
+            assert!(runtime.capabilities.contains(&"transcription".into()));
+            assert!(
+                runtime
+                    .capabilities
+                    .contains(&"vad_timeline.original_media".into())
+            );
+            assert!(runtime.capabilities.contains(&"runtime_metadata".into()));
+            assert!(
+                runtime
+                    .metadata
+                    .get("runtimeId")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|id| id == format!("siao-whisper-{backend}"))
+            );
+        }
         let ffmpeg = verified_v2
             .components
             .iter()
@@ -656,6 +857,36 @@ mod tests {
         let manifest: StoreManifest =
             serde_json::from_slice(&fs::read(store.manifest_path()).unwrap()).unwrap();
         assert!(manifest.entries.is_empty());
+    }
+
+    #[test]
+    fn operation_provenance_rejects_a_foreign_catalog_without_rewriting_it() {
+        let temp = tempdir().unwrap();
+        let catalog = v2_file_catalog(b"provenance");
+        let store =
+            Store::open(StoreConfig::new(temp.path().join("root"), catalog.clone())).unwrap();
+        let component = catalog.components[0].component_ref();
+        let mut operation = OperationJournal::new_install(
+            "foreign-operation",
+            component,
+            store.root().join("staging").join("foreign-operation"),
+            Some("siao-cut".into()),
+        )
+        .unwrap();
+        operation.catalog_id = Some("foreign.catalog".into());
+        operation.catalog_digest = Some("0".repeat(64));
+        operation.component_identity_hash = Some("0".repeat(64));
+        operation.owner_id = Some("pid-1".into());
+        operation.owner_process_id = Some(1);
+        store.write_operation(&operation).unwrap();
+        let before = fs::read(store.operation_path("foreign-operation").unwrap()).unwrap();
+        let error = store.ensure_operation_compatible(&operation).unwrap_err();
+        assert!(matches!(
+            error,
+            StoreError::ForeignOrIncompatibleOperation(_)
+        ));
+        let after = fs::read(store.operation_path("foreign-operation").unwrap()).unwrap();
+        assert_eq!(before, after);
     }
 
     #[test]
@@ -1108,6 +1339,10 @@ mod tests {
             OperationJournal::new_migration("migration-interrupted", &source_root, &target_root)
                 .unwrap();
         interrupted.location_config_path = Some(location_path.to_string_lossy().into_owned());
+        interrupted.catalog_id = Some(catalog.catalog_id.clone());
+        interrupted.catalog_digest = Some(catalog.digest().unwrap());
+        interrupted.owner_id = Some(format!("pid-{}", std::process::id()));
+        interrupted.owner_process_id = Some(std::process::id());
         interrupted.total_bytes = Some(bytes.len() as u64);
         interrupted.transition(OperationState::Preparing).unwrap();
         interrupted.transition(OperationState::Extracting).unwrap();

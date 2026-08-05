@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/siao-component-store-core",
+    "crates/siao-component-store-catalogs",
     "examples/demo-consumer",
 ]
 

@@ -9,12 +9,18 @@ use std::{
 use fs2::FileExt;
 
 use crate::{
-    catalog::{ComponentRef, validate_consumer_id, validate_identifier, validate_sha256},
+    catalog::{
+        ComponentRef, ComponentRequirement, validate_consumer_id, validate_identifier,
+        validate_sha256,
+    },
     error::{StoreError, StoreResult},
     install::component_identity_hash,
     lease::{Lease, RemoveResult, invalid_lease, read as read_lease, validate_component_ref},
     manifest::{InstallationKind, ManifestEntry},
-    store::{AssessmentStatus, PACKAGES_DIR, Store, add_consumer, assess_component},
+    store::{
+        AssessmentStatus, LeasedComponent, PACKAGES_DIR, ResolveRequest, Store, add_consumer,
+        assess_component,
+    },
 };
 
 const LEASES_DIR: &str = "leases";
@@ -27,6 +33,197 @@ static LEASE_COUNTER: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Debug)]
 struct LeaseTarget {
     entry: ManifestEntry,
+}
+
+pub(crate) fn resolve_and_acquire(
+    store: &Store,
+    request: ResolveRequest,
+) -> StoreResult<LeasedComponent> {
+    validate_consumer_id(&request.consumer_id)?;
+    validate_requirement(&request.requirement)?;
+    if request.ttl_ms == 0 {
+        return Err(StoreError::InvalidLease("ttlMs 必须大于 0".into()));
+    }
+    let component_ref = request.requirement.component_ref();
+    let component = store.component(&component_ref)?.clone();
+    for capability in &request.requirement.capabilities {
+        if !component
+            .capabilities
+            .iter()
+            .any(|candidate| candidate == capability)
+        {
+            return Err(StoreError::ComponentUnavailable(format!(
+                "{} 缺少能力 {}",
+                component.component_key(),
+                capability
+            )));
+        }
+    }
+    let identity_hash = component.identity_hash()?;
+    let identity_lock = acquire_identity_lock(store, &identity_hash)?;
+    let lease_lock = acquire_lease_lock(store)?;
+    let (entry, consumer_added) = store.with_manifest(|manifest| {
+        let mut candidates = Vec::new();
+        for (index, entry) in manifest
+            .entries
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, entry)| {
+                entry.component_id == component_ref.component_id
+                    && entry.version == component_ref.version
+                    && entry.variant == component_ref.variant
+            })
+        {
+            let path = store.entry_path(entry)?;
+            let assessment = assess_component(&component, &path)?;
+            entry.verification_status = assessment.status.clone().into();
+            entry.last_verified_at_ms = Some(now_ms());
+            if assessment.status == AssessmentStatus::Verified {
+                candidates.push((index, entry.clone()));
+            }
+        }
+        let pick = choose_source(&candidates, &request.consumer_id)?;
+        let Some((selected_index, selected)) = pick else {
+            return Err(StoreError::ComponentUnavailable(format!(
+                "{} 没有可用的 verified component",
+                component.component_key()
+            )));
+        };
+        let consumer_added = !manifest.entries[selected_index]
+            .consumers
+            .iter()
+            .any(|consumer| consumer == &request.consumer_id);
+        for (index, entry) in manifest
+            .entries
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, entry)| {
+                entry.component_id == component_ref.component_id
+                    && entry.version == component_ref.version
+                    && entry.variant == component_ref.variant
+            })
+        {
+            if index != selected_index {
+                entry
+                    .consumers
+                    .retain(|consumer| consumer != &request.consumer_id);
+            }
+        }
+        add_consumer(
+            &mut manifest.entries[selected_index].consumers,
+            &request.consumer_id,
+        );
+        Ok((selected, consumer_added))
+    })?;
+    let lease = Lease::new(
+        next_lease_id(store)?,
+        request.consumer_id.clone(),
+        component_ref.clone(),
+        &entry,
+        request.ttl_ms,
+        now_ms(),
+    )?;
+    let lease_path = lease_path(store, &lease.lease_id)?;
+    if let Err(error) = lease.write_atomic(&lease_path) {
+        if consumer_added {
+            let _ = store.with_manifest(|manifest| {
+                if let Some(entry) = manifest
+                    .entries
+                    .iter_mut()
+                    .find(|candidate| lease.matches_entry(candidate))
+                {
+                    entry
+                        .consumers
+                        .retain(|consumer| consumer != &request.consumer_id);
+                }
+                Ok(())
+            });
+        }
+        drop(lease_lock);
+        drop(identity_lock);
+        return Err(error);
+    }
+    let resolved = store.resolved_entry_for(&component_ref, &entry)?;
+    drop(lease_lock);
+    drop(identity_lock);
+    Ok(LeasedComponent {
+        component_id: resolved.component_id,
+        version: resolved.version,
+        variant: resolved.variant,
+        identity_hash,
+        root_path: resolved.root_path,
+        entrypoints: resolved.entrypoints,
+        lease,
+    })
+}
+
+fn validate_requirement(requirement: &ComponentRequirement) -> StoreResult<()> {
+    if requirement.component_id.trim().is_empty() || requirement.version.trim().is_empty() {
+        return Err(StoreError::InvalidComponentReference(
+            "component requirement 缺少 componentId 或 version".into(),
+        ));
+    }
+    if requirement.variant.is_empty() {
+        return Err(StoreError::InvalidComponentReference(
+            "component requirement 缺少 variant".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn choose_source(
+    candidates: &[(usize, ManifestEntry)],
+    consumer_id: &str,
+) -> StoreResult<Option<(usize, ManifestEntry)>> {
+    let bound_managed = candidates
+        .iter()
+        .filter(|(_, entry)| {
+            entry.installation == InstallationKind::Managed
+                && entry
+                    .consumers
+                    .iter()
+                    .any(|consumer| consumer == consumer_id)
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    if bound_managed.len() > 1 {
+        return Err(StoreError::AmbiguousSource(
+            "consumer 绑定了多个 managed 来源".into(),
+        ));
+    }
+    if let Some(candidate) = bound_managed.into_iter().next() {
+        return Ok(Some(candidate));
+    }
+    let bound_external = candidates
+        .iter()
+        .filter(|(_, entry)| {
+            entry.installation == InstallationKind::External
+                && entry
+                    .consumers
+                    .iter()
+                    .any(|consumer| consumer == consumer_id)
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    if bound_external.len() > 1 {
+        return Err(StoreError::AmbiguousSource(
+            "consumer 绑定了多个 external 来源".into(),
+        ));
+    }
+    if let Some(candidate) = bound_external.into_iter().next() {
+        return Ok(Some(candidate));
+    }
+    let managed = candidates
+        .iter()
+        .filter(|(_, entry)| entry.installation == InstallationKind::Managed)
+        .cloned()
+        .collect::<Vec<_>>();
+    if managed.len() > 1 {
+        return Err(StoreError::AmbiguousSource(
+            "存在多个未绑定 managed 来源".into(),
+        ));
+    }
+    Ok(managed.into_iter().next())
 }
 
 pub(crate) fn acquire(
@@ -452,7 +649,7 @@ fn acquire_lease_lock(store: &Store) -> StoreResult<File> {
     Ok(lock)
 }
 
-fn acquire_identity_lock(store: &Store, identity_hash: &str) -> StoreResult<File> {
+pub(crate) fn acquire_identity_lock(store: &Store, identity_hash: &str) -> StoreResult<File> {
     let path = store.root().join("locks").join(format!(
         "{}{}{}",
         IDENTITY_LOCK_PREFIX, identity_hash, IDENTITY_LOCK_SUFFIX
