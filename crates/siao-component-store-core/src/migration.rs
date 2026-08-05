@@ -589,6 +589,17 @@ fn persist_migration_operation(
     Ok(())
 }
 
+fn persist_migration_operation_after_cutover(
+    source_root: &Path,
+    target_root: &Path,
+    operation: &OperationJournal,
+) -> StoreResult<()> {
+    let operation_file_name = format!("{}.json", operation.operation_id);
+    operation.write_atomic(source_root.join(OPERATIONS_DIR).join(&operation_file_name))?;
+    operation.write_atomic(target_root.join(OPERATIONS_DIR).join(operation_file_name))?;
+    Ok(())
+}
+
 fn reject_other_operations_for_resume(store: &Store, operation_id: &str) -> StoreResult<()> {
     for operation in store.list_operations()? {
         if operation.operation_id == operation_id {
@@ -720,7 +731,10 @@ fn execute_migration(
     )?;
     drop(location_lock);
     operation.transition(OperationState::Completed)?;
-    persist_migration_operation(store, target_root, operation)?;
+    // The location cutover makes the source Store handle stale by design. Write
+    // both journals by their already validated absolute roots instead of
+    // calling Store::write_operation, which intentionally rejects stale roots.
+    persist_migration_operation_after_cutover(source_root, target_root, operation)?;
     persist_progress(
         operation,
         source_root,
