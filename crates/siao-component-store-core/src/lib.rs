@@ -1565,4 +1565,53 @@ mod tests {
                 .is_ok()
         );
     }
+
+    #[test]
+    fn migration_with_location_config_completes_after_cutover() {
+        let temp = tempdir().unwrap();
+        let bytes = b"migration explicit location";
+        let catalog = v2_file_catalog(bytes);
+        let source_root = temp.path().join("source-root");
+        let target_root = temp.path().join("target-root");
+        let location_path = temp.path().join("location.json");
+        write_config(
+            &location_path,
+            &LocationConfig::new(source_root.to_string_lossy()),
+        )
+        .unwrap();
+        let store = Store::open(
+            StoreConfig::new(&source_root, catalog.clone())
+                .with_location_config_path(&location_path),
+        )
+        .unwrap();
+        let component = catalog.components[0].component_ref();
+        store
+            .install_with_provider(
+                InstallRequest::new(component.clone()),
+                &FixtureDownloadProvider::complete(bytes),
+                None,
+            )
+            .unwrap();
+
+        let result = store
+            .migrate_root(
+                MigrationRequest::new(&target_root)
+                    .with_location_config_path(&location_path)
+                    .with_operation_id("migration-explicit-location"),
+                None,
+            )
+            .unwrap();
+        assert_eq!(result.target_root, target_root);
+        let migrated = Store::open(
+            StoreConfig::new(&target_root, catalog).with_location_config_path(&location_path),
+        )
+        .unwrap();
+        assert_eq!(
+            migrated
+                .operation_status("migration-explicit-location")
+                .unwrap()
+                .state,
+            OperationState::Completed
+        );
+    }
 }
