@@ -7,7 +7,7 @@
 use siao_component_store_core::{StoreResult, catalog::CatalogDocument};
 
 pub const CANONICAL_SOURCE_REPOSITORY: &str = "https://github.com/ShawnSiao/siao-component-store";
-pub const CANONICAL_SOURCE_TAG: &str = "v0.2.2";
+pub const CANONICAL_SOURCE_TAG: &str = "v0.2.3";
 pub const BINARY_RELEASE_REPOSITORY: &str = "https://github.com/ShawnSiao/siao-components";
 
 pub struct CatalogBundle;
